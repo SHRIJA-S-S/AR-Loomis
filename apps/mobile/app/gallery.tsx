@@ -1,0 +1,237 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Alert,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { COLORS } from '../src/theme/colors';
+import { getDrawings, deleteDrawing, SavedDrawing } from '../src/services/db';
+
+export default function GalleryScreen() {
+  const router = useRouter();
+  const [drawings, setDrawings] = useState<SavedDrawing[]>([]);
+
+  useEffect(() => {
+    loadDrawings();
+  }, []);
+
+  const loadDrawings = async () => {
+    const list = await getDrawings();
+    setDrawings(list);
+  };
+
+  const handleDelete = async (id: string) => {
+    await deleteDrawing(id);
+    loadDrawings();
+  };
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <Text style={styles.backBtnText}>← Back</Text>
+        </TouchableOpacity>
+        <Text style={styles.screenTitle}>Saved Gallery</Text>
+        <View style={{ width: 50 }} />
+      </View>
+
+      {/* Database Status Pill */}
+      <View style={styles.statusPill}>
+        <Text style={styles.statusText}>
+          🗄️ Local SQLite Store (forma.db) • {drawings.length} Saved Drawing{drawings.length === 1 ? '' : 's'}
+        </Text>
+      </View>
+
+      {/* Empty State */}
+      {drawings.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Text style={styles.emptyIcon}>🎨</Text>
+          <Text style={styles.emptyTitle}>No Saved Drawings Yet</Text>
+          <Text style={styles.emptySub}>
+            Start a drawing study in AR Canvas and tap "Save Drawing" to record it locally.
+          </Text>
+          <TouchableOpacity
+            style={styles.newDrawingBtn}
+            onPress={() => router.push('/capture')}
+          >
+            <Text style={styles.newDrawingBtnText}>Start New Drawing</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={styles.drawingList}>
+          {drawings.map((item) => (
+            <View key={item.id} style={styles.drawingCard}>
+              <View style={styles.cardHeader}>
+                <View style={styles.modeTag}>
+                  <Text style={styles.modeTagText}>{item.mode.toUpperCase()}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.deleteBtn}
+                  onPress={() => handleDelete(item.id)}
+                >
+                  <Text style={styles.deleteBtnText}>✕ Delete</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.cardTitle}>{item.title}</Text>
+              <Text style={styles.cardDate}>
+                {new Date(item.createdAt).toLocaleDateString()} at{' '}
+                {new Date(item.createdAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </Text>
+              {item.notes ? (
+                <Text style={styles.cardNotes}>{item.notes}</Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 50,
+    paddingBottom: 40,
+  },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  backBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+  },
+  backBtnText: {
+    fontSize: 15,
+    color: COLORS.text,
+    fontWeight: '600',
+  },
+  screenTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  statusPill: {
+    backgroundColor: COLORS.surfaceSubtle,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    alignSelf: 'center',
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  emptyContainer: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 30,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginTop: 20,
+  },
+  emptyIcon: {
+    fontSize: 48,
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  emptySub: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 18,
+    marginBottom: 20,
+  },
+  newDrawingBtn: {
+    backgroundColor: COLORS.accent,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 24,
+  },
+  newDrawingBtnText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  drawingList: {
+    gap: 14,
+  },
+  drawingCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  modeTag: {
+    backgroundColor: COLORS.accentSubtle,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+  },
+  modeTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.accent,
+  },
+  deleteBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  deleteBtnText: {
+    fontSize: 12,
+    color: COLORS.error,
+    fontWeight: '600',
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  cardDate: {
+    fontSize: 12,
+    color: COLORS.textLight,
+    marginTop: 2,
+  },
+  cardNotes: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginTop: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+    padding: 8,
+    borderRadius: 6,
+  },
+});
+

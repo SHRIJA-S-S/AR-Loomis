@@ -1,0 +1,35 @@
+{
+  "name": "ar-loomis-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forma: On-Device AR Loomis Drawing Assistant for Android (Expo + TypeScript)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspace=packages/loomis-core",
+    "test:coverage": "npm run test:coverage --workspace=packages/loomis-core",
+    "lint": "npm run lint --workspaces",
+    "start": "npm run start --workspace=apps/mobile",
+    "android": "npm run android --workspace=apps/mobile",
+    "web": "npm run web --workspace=apps/mobile",
+    "preview": "node serve-dist.js"
+  },
+  "keywords": [
+    "loomis",
+    "ar",
+    "drawing",
+    "expo",
+    "react-native",
+    "typescript"
+  ],
+  "author": "Antigravity Senior Mobile Engineering Team",
+  "license": "MIT",
+  "devDependencies": {
+    "puppeteer-core": "^25.17.0"
+  },
+  "dependencies": {
+    "query-string": "7.1.3"
+  }
+}
