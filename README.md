@@ -163,4 +163,4 @@ This is a student-led project focused on making portrait drawing more accessible
 
 ## License
 
-License to be decided.
+License yet to be decided.
