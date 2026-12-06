@@ -169,16 +169,19 @@ export function computeHomography(
 
 /**
  * Evaluates drift between calibrated reference corners and newly observed corners.
- * Returns the maximum Euclidean displacement across all 4 corners.
+ * Threshold is defined as a fraction of the physical paper diagonal (default: 0.07 = 7% of paper diagonal).
  */
 export function computeCornerDrift(
   reference: PaperCornerTuple,
-  current: PaperCornerTuple
+  current: PaperCornerTuple,
+  driftRatio: number = 0.07
 ): {
   maxDisplacement: number;
   averageDisplacement: number;
   perCornerDisplacement: [number, number, number, number];
   isDrifting: boolean;
+  diagonalLength: number;
+  threshold: number;
 } {
   const perCornerDisplacement: [number, number, number, number] = [
     distance(reference[0], current[0]),
@@ -195,13 +198,21 @@ export function computeCornerDrift(
       perCornerDisplacement[3]) /
     4;
 
-  // Normalized drift threshold: 0.05 (5% of canvas dimension)
-  const isDrifting = maxDisplacement > 0.05;
+  // Diagonal length of reference paper quad: average of (TL -> BR) and (TR -> BL)
+  const diag1 = distance(reference[0], reference[2]);
+  const diag2 = distance(reference[1], reference[3]);
+  const diagonalLength = Math.max(1e-4, (diag1 + diag2) / 2);
+
+  // Threshold defined strictly as a fraction of the paper diagonal
+  const threshold = diagonalLength * driftRatio;
+  const isDrifting = maxDisplacement > threshold;
 
   return {
     maxDisplacement,
     averageDisplacement,
     perCornerDisplacement,
     isDrifting,
+    diagonalLength,
+    threshold,
   };
 }

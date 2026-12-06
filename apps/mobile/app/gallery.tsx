@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,8 +6,10 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  Image,
+  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { COLORS } from '../src/theme/colors';
 import { getDrawings, deleteDrawing, SavedDrawing } from '../src/services/db';
 
@@ -15,16 +17,36 @@ export default function GalleryScreen() {
   const router = useRouter();
   const [drawings, setDrawings] = useState<SavedDrawing[]>([]);
 
-  useEffect(() => {
-    loadDrawings();
-  }, []);
-
-  const loadDrawings = async () => {
+  const loadDrawings = useCallback(async () => {
     const list = await getDrawings();
     setDrawings(list);
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadDrawings();
+    }, [loadDrawings])
+  );
 
   const handleDelete = async (id: string) => {
+    if (Platform.OS !== 'web') {
+      Alert.alert(
+        'Delete Drawing',
+        'Remove this drawing study from your device?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: async () => {
+              await deleteDrawing(id);
+              loadDrawings();
+            },
+          },
+        ]
+      );
+      return;
+    }
     await deleteDrawing(id);
     loadDrawings();
   };
@@ -79,6 +101,13 @@ export default function GalleryScreen() {
               </View>
 
               <Text style={styles.cardTitle}>{item.title}</Text>
+              {item.imagePath ? (
+                <Image
+                  source={{ uri: item.imagePath }}
+                  style={{ width: '100%', height: 140, borderRadius: 10, marginTop: 8, backgroundColor: '#EFECE6' }}
+                  resizeMode="cover"
+                />
+              ) : null}
               <Text style={styles.cardDate}>
                 {new Date(item.createdAt).toLocaleDateString()} at{' '}
                 {new Date(item.createdAt).toLocaleTimeString([], {

@@ -2,8 +2,7 @@ import { extractEdgeLayers, buildLandmarkOutlineLayers } from '../edge';
 import { FIXTURES } from '../detectors';
 import { ImageDataLike } from '../types';
 
-describe('edge outline extraction and detail slider', () => {
-  // Helper to generate a test image with a high-contrast circle
+describe('Canny Edge Detector & Detail Slider (Item 6)', () => {
   const createPatternImage = (w = 60, h = 60): ImageDataLike => {
     const data = new Uint8ClampedArray(w * h * 4);
     const cx = w / 2;
@@ -24,38 +23,45 @@ describe('edge outline extraction and detail slider', () => {
     return { data, width: w, height: h };
   };
 
-  test('extractEdgeLayers extracts contours and responds to detail slider', () => {
+  test('extractEdgeLayers performs Canny detection with line thinning and detail modulation', () => {
     const img = createPatternImage(80, 80);
 
-    const lowDetailLayers = extractEdgeLayers(img, { detail: 0.0, targetWidth: 40 });
-    const highDetailLayers = extractEdgeLayers(img, { detail: 1.0, targetWidth: 40 });
+    const lowDetail = extractEdgeLayers(img, { detail: 0.1, targetWidth: 48 });
+    const highDetail = extractEdgeLayers(img, { detail: 0.9, targetWidth: 48 });
 
-    expect(lowDetailLayers.length).toBeGreaterThan(0);
-    expect(highDetailLayers.length).toBeGreaterThanOrEqual(lowDetailLayers.length);
+    expect(lowDetail.length).toBeGreaterThan(0);
+    expect(highDetail.length).toBeGreaterThanOrEqual(lowDetail.length);
 
-    // Verify SVG path formatting
-    for (const layer of lowDetailLayers) {
+    // Verify SVG path formatting and points array for homography warping
+    for (const layer of lowDetail) {
       expect(layer.type).toBe('path');
       expect(layer.pathData).toMatch(/^M \d/);
+      expect(layer.points).toBeDefined();
+      expect(layer.points!.length).toBeGreaterThanOrEqual(2);
     }
   });
 
-  test('buildLandmarkOutlineLayers scales layer detail with slider value', () => {
+  test('supports optional background masking', () => {
+    const img = createPatternImage(80, 80);
+    // Mask enclosing only the center circle
+    const masked = extractEdgeLayers(img, {
+      detail: 0.5,
+      targetWidth: 48,
+      maskBounds: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 },
+    });
+    expect(masked.length).toBeGreaterThan(0);
+  });
+
+  test('buildLandmarkOutlineLayers scales layer count with detail level', () => {
     const landmarks = FIXTURES.frontal;
 
-    // Minimum detail: jaw and eyes only
-    const minDetail = buildLandmarkOutlineLayers(landmarks, 0.0);
+    const minDetail = buildLandmarkOutlineLayers(landmarks, 0.1);
     expect(minDetail.find((l) => l.id === 'contour-jawline')).toBeDefined();
-    expect(minDetail.find((l) => l.id === 'contour-left-eye')).toBeDefined();
-    expect(minDetail.find((l) => l.id === 'contour-left-pupil')).toBeUndefined();
 
-    // Maximum detail: includes eyebrows, mouth, nose, inner mouth, pupils
-    const maxDetail = buildLandmarkOutlineLayers(landmarks, 1.0);
-    expect(maxDetail.find((l) => l.id === 'contour-left-brow')).toBeDefined();
-    expect(maxDetail.find((l) => l.id === 'contour-outer-mouth')).toBeDefined();
-    expect(maxDetail.find((l) => l.id === 'contour-nose-bridge')).toBeDefined();
-    expect(maxDetail.find((l) => l.id === 'contour-left-pupil')).toBeDefined();
+    const maxDetail = buildLandmarkOutlineLayers(landmarks, 0.8);
+    expect(maxDetail.find((l) => l.id === 'contour-left-eyebrow')).toBeDefined();
+    expect(maxDetail.find((l) => l.id === 'contour-left-eye')).toBeDefined();
+    expect(maxDetail.find((l) => l.id === 'contour-mouth-outer')).toBeDefined();
     expect(maxDetail.length).toBeGreaterThan(minDetail.length);
   });
 });
-

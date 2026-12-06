@@ -5,4 +5,8 @@ export * from './steps';
 export * from './quality';
 export * from './edge';
 export * from './detectors';
-
+export * from './pixelDetector';
+export * from './paperDetector';
+export * from './mediapipe';
+export * from './imageDecoder';
+export * from './cameraMapping';

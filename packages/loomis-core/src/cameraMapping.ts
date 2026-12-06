@@ -1,0 +1,203 @@
+import { PaperCornerTuple, Point2D, Size } from './types';
+
+export interface SnapshotMappingOptions {
+  snapshotSize: Size;
+  previewSize: Size;
+  /** Optional EXIF orientation tag (1..8). When omitted (e.g., skipProcessing: true), autoRotateToMatchPreview handles landscape sensor rotation. */
+  exifOrientation?: number;
+  /** Rotate 90° CW automatically if snapshot orientation disagrees with portrait/landscape preview orientation. Default true. */
+  autoRotateToMatchPreview?: boolean;
+  /** Flip horizontally (e.g., front-facing camera mirror). Default false. */
+  isMirrored?: boolean;
+  /** Preview resize mode: 'cover' (CameraView default FILL) or 'contain' (FIT). Default 'cover'. */
+  resizeMode?: 'cover' | 'contain';
+}
+
+export interface SnapshotMappingResult {
+  corners: PaperCornerTuple;
+  appliedRotationDeg: 0 | 90 | 180 | 270;
+  effectiveSize: Size;
+  visibleFractionX: number;
+  visibleFractionY: number;
+}
+
+/**
+ * Applies EXIF / sensor orientation normalization to a single normalized [0,1] snapshot point,
+ * followed by aspect-fill ('cover') or aspect-fit ('contain') crop alignment to the CameraView preview bounds.
+ */
+export function mapSnapshotPointToPreview(
+  pt: Point2D,
+  options: SnapshotMappingOptions
+): { point: Point2D; appliedRotationDeg: 0 | 90 | 180 | 270; effectiveSize: Size; visibleFractionX: number; visibleFractionY: number } {
+  const {
+    snapshotSize,
+    previewSize,
+    exifOrientation,
+    autoRotateToMatchPreview = true,
+    isMirrored = false,
+    resizeMode = 'cover',
+  } = options;
+
+  const sw = Math.max(1, snapshotSize.width);
+  const sh = Math.max(1, snapshotSize.height);
+  const pw = Math.max(1, previewSize.width);
+  const ph = Math.max(1, previewSize.height);
+
+  let ux = pt.x;
+  let uy = pt.y;
+  let effW = sw;
+  let effH = sh;
+  let appliedRotationDeg: 0 | 90 | 180 | 270 = 0;
+
+  if (exifOrientation && exifOrientation >= 1 && exifOrientation <= 8) {
+    switch (exifOrientation) {
+      case 1:
+        break;
+      case 2:
+        ux = 1 - pt.x;
+        break;
+      case 3:
+        ux = 1 - pt.x;
+        uy = 1 - pt.y;
+        appliedRotationDeg = 180;
+        break;
+      case 4:
+        uy = 1 - pt.y;
+        appliedRotationDeg = 180;
+        break;
+      case 5:
+        ux = pt.y;
+        uy = pt.x;
+        effW = sh;
+        effH = sw;
+        appliedRotationDeg = 90;
+        break;
+      case 6:
+        // 90 deg CW: raw top-left becomes upright top-right
+        ux = 1 - pt.y;
+        uy = pt.x;
+        effW = sh;
+        effH = sw;
+        appliedRotationDeg = 90;
+        break;
+      case 7:
+        ux = 1 - pt.y;
+        uy = 1 - pt.x;
+        effW = sh;
+        effH = sw;
+        appliedRotationDeg = 270;
+        break;
+      case 8:
+        // 270 deg CW (90 deg CCW)
+        ux = pt.y;
+        uy = 1 - pt.x;
+        effW = sh;
+        effH = sw;
+        appliedRotationDeg = 270;
+        break;
+    }
+  }
+
+  // Fallback for Android CameraX skipProcessing:true where EXIF orientation tag is stripped
+  // and raw sensor output arrives in landscape (w > h) while CameraView preview is portrait (pw < ph)
+  const effLandscape = effW > effH;
+  const previewLandscape = pw > ph;
+  if (autoRotateToMatchPreview && effLandscape !== previewLandscape && appliedRotationDeg === 0) {
+    // Rotate 90 deg CW relative to current (ux, uy)
+    const rx = 1 - uy;
+    const ry = ux;
+    ux = rx;
+    uy = ry;
+    const tmp = effW;
+    effW = effH;
+    effH = tmp;
+    appliedRotationDeg = 90;
+  }
+
+  if (isMirrored) {
+    ux = 1 - ux;
+  }
+
+  // Aspect-fill ('cover') or aspect-fit ('contain') mapping between effective snapshot and CameraView
+  const imgAspect = effW / effH;
+  const viewAspect = pw / ph;
+
+  let vx = ux;
+  let vy = uy;
+  let visibleFractionX = 1;
+  let visibleFractionY = 1;
+
+  if (resizeMode === 'cover') {
+    if (imgAspect > viewAspect) {
+      // Snapshot is wider than preview -> left/right edges are cropped by CameraView
+      visibleFractionX = viewAspect / imgAspect;
+      const cropX = (1 - visibleFractionX) / 2;
+      vx = (ux - cropX) / visibleFractionX;
+    } else if (imgAspect < viewAspect) {
+      // Snapshot is taller than preview -> top/bottom edges are cropped by CameraView
+      visibleFractionY = imgAspect / viewAspect;
+      const cropY = (1 - visibleFractionY) / 2;
+      vy = (uy - cropY) / visibleFractionY;
+    }
+  } else {
+    // 'contain' letterbox
+    if (imgAspect > viewAspect) {
+      const scaleY = viewAspect / imgAspect;
+      vy = (1 - scaleY) / 2 + uy * scaleY;
+    } else if (imgAspect < viewAspect) {
+      const scaleX = imgAspect / viewAspect;
+      vx = (1 - scaleX) / 2 + ux * scaleX;
+    }
+  }
+
+  return {
+    point: { x: vx, y: vy },
+    appliedRotationDeg,
+    effectiveSize: { width: effW, height: effH },
+    visibleFractionX,
+    visibleFractionY,
+  };
+}
+
+/**
+ * Maps a detected 4-corner paper quad from snapshot coordinates to live CameraView preview coordinates,
+ * and re-orders the corners cleanly into [TL, TR, BR, BL] in preview space.
+ */
+export function mapSnapshotCornersToPreview(
+  corners: PaperCornerTuple,
+  options: SnapshotMappingOptions
+): SnapshotMappingResult {
+  let appliedRotationDeg: 0 | 90 | 180 | 270 = 0;
+  let effectiveSize: Size = options.snapshotSize;
+  let visibleFractionX = 1;
+  let visibleFractionY = 1;
+
+  const mapped = corners.map((c) => {
+    const res = mapSnapshotPointToPreview(c, options);
+    appliedRotationDeg = res.appliedRotationDeg;
+    effectiveSize = res.effectiveSize;
+    visibleFractionX = res.visibleFractionX;
+    visibleFractionY = res.visibleFractionY;
+    return res.point;
+  });
+
+  // Sort mapped points geometrically in preview space: top two (smallest y) -> left-to-right; bottom two -> right-to-left
+  const byY = [...mapped].sort((a, b) => a.y - b.y);
+  const topTwo = byY.slice(0, 2).sort((a, b) => a.x - b.x);
+  const bottomTwo = byY.slice(2, 4).sort((a, b) => a.x - b.x);
+
+  const ordered: PaperCornerTuple = [
+    topTwo[0],    // TL
+    topTwo[1],    // TR
+    bottomTwo[1], // BR
+    bottomTwo[0], // BL
+  ];
+
+  return {
+    corners: ordered,
+    appliedRotationDeg,
+    effectiveSize,
+    visibleFractionX,
+    visibleFractionY,
+  };
+}

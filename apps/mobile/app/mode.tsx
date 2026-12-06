@@ -30,21 +30,41 @@ export default function ModeScreen() {
   const [currentStepIndex, setCurrentStepIndex] = useState(appState.currentStepIndex);
   const [edgeDetail, setEdgeDetail] = useState(appState.edgeDetail);
   const [edgeLayers, setEdgeLayers] = useState<StepLayer[]>([]);
+  const [detectorUsed, setDetectorUsed] = useState(appState.detectorUsed);
+  const [decodedImage, setDecodedImage] = useState(appState.decodedImage);
 
   useEffect(() => {
     const unsub = subscribe(() => {
       setMode(appState.mode);
       setCurrentStepIndex(appState.currentStepIndex);
       setEdgeDetail(appState.edgeDetail);
+      setDetectorUsed(appState.detectorUsed);
+      setDecodedImage(appState.decodedImage);
     });
-    return unsub;
+    return () => {
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
-    // Generate edge layers based on current detail slider
-    const layers = buildLandmarkOutlineLayers(appState.landmarks, edgeDetail);
-    setEdgeLayers(layers);
-  }, [edgeDetail, mode]);
+    // Generate edge layers from actual photo pixels if available, or landmark outlines
+    if (decodedImage) {
+      const strokeColor =
+        appState.overlayColor === 'cyan'
+          ? '#00E5FF'
+          : appState.overlayColor === 'black'
+          ? '#222222'
+          : '#D96B43';
+      const layers = extractEdgeLayers(decodedImage, {
+        detail: edgeDetail,
+        strokeColor,
+      });
+      setEdgeLayers(layers);
+    } else {
+      const layers = buildLandmarkOutlineLayers(appState.landmarks, edgeDetail);
+      setEdgeLayers(layers);
+    }
+  }, [edgeDetail, mode, decodedImage, appState.landmarks, appState.overlayColor]);
 
   const handleModeChange = (newMode: DrawingMode) => {
     setMode(newMode);
@@ -64,7 +84,11 @@ export default function ModeScreen() {
 
   const screenWidth = Dimensions.get('window').width;
   const canvasWidth = Math.min(screenWidth - 32, 400);
-  const canvasHeight = canvasWidth * 1.25;
+  const imageAspect =
+    decodedImage && decodedImage.width > 0
+      ? Math.max(0.75, Math.min(1.6, decodedImage.height / decodedImage.width))
+      : 1.25;
+  const canvasHeight = canvasWidth * imageAspect;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -128,12 +152,21 @@ export default function ModeScreen() {
       </View>
 
       {/* Mode Content: Loomis 5-Step Swiper */}
+      {detectorUsed === 'ycbcr_fallback' && (
+        <View style={{ width: '100%', backgroundColor: '#FFF7ED', borderColor: '#FDBA74', borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 12, marginBottom: 10 }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#9A3412', textAlign: 'center' }}>
+            ⚠️ Fallback detector (YCbCr pixel heuristic) active
+          </Text>
+        </View>
+      )}
+
       {mode === 'loomis' && (
         <LoomisStepViewer
           steps={appState.loomisSteps}
           currentStepIndex={currentStepIndex}
           onStepChange={handleStepChange}
           photoUri={appState.imageUri}
+          imageAspectRatio={imageAspect}
           overlayColor={appState.overlayColor}
           onProceedToAR={() => router.push('/calibrate')}
         />
@@ -195,7 +228,7 @@ export default function ModeScreen() {
               <Image
                 source={{ uri: appState.imageUri }}
                 style={[styles.photo, { width: canvasWidth, height: canvasHeight }]}
-                resizeMode="cover"
+                resizeMode="contain"
               />
             ) : (
               <View style={[styles.blankCanvas, { width: canvasWidth, height: canvasHeight }]} />

@@ -1,12 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { Directory, File, Paths } from 'expo-file-system';
 
 export interface SavedDrawing {
   id: string;
   title: string;
   mode: 'loomis' | 'edge' | 'combined';
   createdAt: string;
-  thumbnail?: string; // base64 or data URL
+  imagePath?: string; // Local file path in app storage (never raw bitmaps in DB)
+  thumbnail?: string; // Small icon path or relative URI
   stepIndex?: number;
   detailLevel?: number;
   notes?: string;
@@ -17,10 +19,36 @@ const CONSENT_KEY = '@forma_user_consent_given';
 
 let sqliteDb: any = null;
 
+function getDrawingsDirectory(): Directory | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    return new Directory(Paths.document, 'forma_drawings');
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Initializes database storage. Attempts SQLite on native, falls back to AsyncStorage.
+ * Ensures the app storage drawings directory exists on disk.
+ */
+async function ensureDrawingsDirExists(): Promise<void> {
+  const dir = getDrawingsDirectory();
+  if (!dir) return;
+  try {
+    if (!dir.exists) {
+      dir.create({ intermediates: true, idempotent: true });
+    }
+  } catch (err) {
+    console.warn('[DB] Failed to create drawings directory:', err);
+  }
+}
+
+/**
+ * Initializes database storage. Creates table storing only paths & metadata.
  */
 export async function initDatabase(): Promise<void> {
+  await ensureDrawingsDirExists();
+
   if (Platform.OS !== 'web') {
     try {
       const SQLite = require('expo-sqlite');
@@ -32,6 +60,7 @@ export async function initDatabase(): Promise<void> {
             title TEXT NOT NULL,
             mode TEXT NOT NULL,
             createdAt TEXT NOT NULL,
+            imagePath TEXT,
             thumbnail TEXT,
             stepIndex INTEGER,
             detailLevel REAL,
@@ -47,23 +76,60 @@ export async function initDatabase(): Promise<void> {
 }
 
 /**
- * Persists a new drawing. Survives app restarts.
+ * Persists drawing metadata in SQLite and writes any image payload/source to app storage on disk.
  */
-export async function saveDrawing(drawing: SavedDrawing): Promise<void> {
+export async function saveDrawing(
+  drawing: SavedDrawing,
+  rawImageData?: string
+): Promise<SavedDrawing> {
+  let resolvedImagePath = drawing.imagePath || '';
+
+  // Store image as a file in app storage rather than inside SQLite
+  if (Platform.OS !== 'web') {
+    const dir = getDrawingsDirectory();
+    if (dir) {
+      try {
+        await ensureDrawingsDirExists();
+        const destFile = new File(dir, `${drawing.id}.jpg`);
+
+        if (rawImageData) {
+          const cleanData = rawImageData.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
+          destFile.write(cleanData, { encoding: 'base64' });
+          resolvedImagePath = destFile.uri;
+        } else if (resolvedImagePath && resolvedImagePath !== destFile.uri) {
+          // Copy source photo into managed app storage directory so deletions & backups are isolated
+          const srcFile = new File(resolvedImagePath);
+          if (srcFile.exists) {
+            await srcFile.copy(destFile);
+            resolvedImagePath = destFile.uri;
+          }
+        }
+      } catch (e) {
+        console.warn('[DB] Could not write/copy image file to app storage:', e);
+      }
+    }
+  }
+
+  const record: SavedDrawing = {
+    ...drawing,
+    imagePath: resolvedImagePath,
+  };
+
   try {
     if (sqliteDb) {
       await sqliteDb.runAsync(
-        `INSERT OR REPLACE INTO drawings (id, title, mode, createdAt, thumbnail, stepIndex, detailLevel, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT OR REPLACE INTO drawings (id, title, mode, createdAt, imagePath, thumbnail, stepIndex, detailLevel, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
-          drawing.id,
-          drawing.title,
-          drawing.mode,
-          drawing.createdAt,
-          drawing.thumbnail || '',
-          drawing.stepIndex || 0,
-          drawing.detailLevel || 0.5,
-          drawing.notes || '',
+          record.id,
+          record.title,
+          record.mode,
+          record.createdAt,
+          record.imagePath || '',
+          record.thumbnail || '',
+          record.stepIndex || 0,
+          record.detailLevel || 0.5,
+          record.notes || '',
         ]
       );
     }
@@ -71,16 +137,18 @@ export async function saveDrawing(drawing: SavedDrawing): Promise<void> {
     console.warn('SQLite save error, saving to AsyncStorage:', err);
   }
 
-  // Always mirror in AsyncStorage for resilient cross-platform storage
+  // Mirror metadata in AsyncStorage
   try {
     const existingRaw = await AsyncStorage.getItem(STORAGE_KEY);
     const existing: SavedDrawing[] = existingRaw ? JSON.parse(existingRaw) : [];
-    const filtered = existing.filter((d) => d.id !== drawing.id);
-    filtered.unshift(drawing);
+    const filtered = existing.filter((d) => d.id !== record.id);
+    filtered.unshift(record);
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
   } catch (e) {
-    console.error('Failed to save drawing to AsyncStorage:', e);
+    console.error('Failed to save drawing metadata to AsyncStorage:', e);
   }
+
+  return record;
 }
 
 /**
@@ -111,9 +179,23 @@ export async function getDrawings(): Promise<SavedDrawing[]> {
 }
 
 /**
- * Deletes a single drawing by ID.
+ * Deletes a single drawing by ID (removes both disk file and DB metadata).
  */
 export async function deleteDrawing(id: string): Promise<void> {
+  if (Platform.OS !== 'web') {
+    const dir = getDrawingsDirectory();
+    if (dir) {
+      try {
+        const diskFile = new File(dir, `${id}.jpg`);
+        if (diskFile.exists) {
+          diskFile.delete();
+        }
+      } catch (e) {
+        console.warn('[DB] Could not delete drawing image file:', e);
+      }
+    }
+  }
+
   if (sqliteDb) {
     try {
       await sqliteDb.runAsync('DELETE FROM drawings WHERE id = ?;', [id]);
@@ -136,9 +218,20 @@ export async function deleteDrawing(id: string): Promise<void> {
 
 /**
  * "Delete all my data" requirement:
- * Wipes SQLite tables, clears AsyncStorage, and resets consent.
+ * Wipes SQLite tables, deletes saved drawing files on disk, clears AsyncStorage, and resets consent.
  */
 export async function deleteAllData(): Promise<void> {
+  if (Platform.OS !== 'web') {
+    const dir = getDrawingsDirectory();
+    if (dir && dir.exists) {
+      try {
+        dir.delete();
+      } catch (e) {
+        console.warn('[DB] Could not delete drawings directory:', e);
+      }
+    }
+  }
+
   if (sqliteDb) {
     try {
       await sqliteDb.execAsync('DELETE FROM drawings;');
@@ -170,4 +263,3 @@ export async function setConsentGiven(): Promise<void> {
     console.error('Failed to set consent:', e);
   }
 }
-

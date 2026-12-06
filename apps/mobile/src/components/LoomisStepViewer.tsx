@@ -16,6 +16,7 @@ interface LoomisStepViewerProps {
   currentStepIndex: number;
   onStepChange: (index: number) => void;
   photoUri?: string | null;
+  imageAspectRatio?: number;
   overlayColor?: 'black' | 'cyan' | 'red';
   onProceedToAR?: () => void;
 }
@@ -25,13 +26,15 @@ export const LoomisStepViewer: React.FC<LoomisStepViewerProps> = ({
   currentStepIndex,
   onStepChange,
   photoUri,
+  imageAspectRatio = 1.25,
   overlayColor = 'red',
   onProceedToAR,
 }) => {
   const [zoomLevel, setZoomLevel] = useState(1.0);
   const screenWidth = Dimensions.get('window').width;
   const canvasWidth = Math.min(screenWidth - 32, 420);
-  const canvasHeight = canvasWidth * 1.25;
+  const clampedRatio = Math.max(0.75, Math.min(1.6, imageAspectRatio || 1.25));
+  const canvasHeight = canvasWidth * clampedRatio;
 
   const currentStep = steps[currentStepIndex] || steps[0];
 
@@ -98,7 +101,7 @@ export const LoomisStepViewer: React.FC<LoomisStepViewerProps> = ({
             <Image
               source={{ uri: photoUri }}
               style={[styles.photo, { width: canvasWidth, height: canvasHeight }]}
-              resizeMode="cover"
+              resizeMode="contain"
             />
           ) : (
             <View style={[styles.blankCanvas, { width: canvasWidth, height: canvasHeight }]}>

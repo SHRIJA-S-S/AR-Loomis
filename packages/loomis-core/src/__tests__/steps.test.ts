@@ -105,5 +105,110 @@ describe('buildLoomisSteps', () => {
     expect(sphere.cy).toBeGreaterThan(0);
     expect(sphere.cy).toBeLessThan(1);
   });
+
+  test('Step 5 jaw polygon never extends below chin into neck or shoulders', () => {
+    fixtures.forEach((name) => {
+      const landmarks = FIXTURES[name];
+      const steps = buildLoomisSteps(landmarks, { width: 1, height: 1 });
+      const jawLayer = steps[4].layers.find((l) => l.id === 'step5-jaw-structure');
+
+      expect(jawLayer).toBeDefined();
+      expect(jawLayer?.points).toBeDefined();
+
+      const jawPts = jawLayer!.points!;
+      const chinY = landmarks.chin.y;
+
+      // In human anatomy, no part of the jaw polygon can drop below the chin into the neck
+      for (const pt of jawPts) {
+        expect(pt.y).toBeLessThanOrEqual(chinY + 0.005);
+      }
+
+      // Gonion (jaw corner) must be positioned above chin tip
+      const leftGonion = jawPts[1];
+      const rightGonion = jawPts[5];
+      expect(leftGonion.y).toBeLessThan(chinY);
+      expect(rightGonion.y).toBeLessThan(chinY);
+    });
+  });
+
+  test('Step 3 sagittal midline passes through brow center, nose base, and chin', () => {
+    const steps = buildLoomisSteps(FIXTURES.frontal, { width: 1, height: 1 });
+    const midlineLayer = steps[2].layers.find((l) => l.id === 'step3-center-midline');
+
+    expect(midlineLayer).toBeDefined();
+    expect(midlineLayer?.points).toBeDefined();
+
+    const pts = midlineLayer!.points!;
+    expect(pts.length).toBeGreaterThanOrEqual(5);
+
+    // Frontal midline points must be closely aligned horizontally (x ≈ 0.50, no zig-zag)
+    for (const pt of pts) {
+      expect(pt.x).toBeCloseTo(0.50, 1);
+    }
+
+    // Midline points should be monotonically ordered from top of skull to chin
+    for (let i = 1; i < pts.length; i++) {
+      expect(pts[i].y).toBeGreaterThanOrEqual(pts[i - 1].y - 0.01);
+    }
+  });
+
+  test('Step 1 cranial sphere bottom aligns with nose base and top with skull vertex', () => {
+    const steps = buildLoomisSteps(FIXTURES.frontal, { width: 1, height: 1 });
+    const sphere = steps[0].layers.find((l) => l.id === 'step1-cranial-sphere')!;
+
+    const cx = sphere.cx!;
+    const cy = sphere.cy!;
+    const r = sphere.r!;
+
+    // Bottom of the cranial sphere touches the base of the nose (0.63 in frontal)
+    const bottomY = cy + r;
+    expect(bottomY).toBeCloseTo(FIXTURES.frontal.noseBase.y, 1);
+
+    // Top of cranial sphere reaches above brow into upper skull (0.15 - 0.25)
+    const topY = cy - r;
+    expect(topY).toBeLessThan(FIXTURES.frontal.browCenter.y);
+    expect(topY).toBeGreaterThan(0.10);
+  });
+
+  test('Geometric consistency across all 5 Loomis stages', () => {
+    const steps = buildLoomisSteps(FIXTURES.frontal, { width: 1, height: 1 });
+
+    const step1Sphere = steps[0].layers.find((l) => l.id === 'step1-cranial-sphere')!;
+    const step2Faded = steps[1].layers.find((l) => l.id === 'step2-cranium-faded')!;
+
+    // Faded sphere in Step 2 matches Step 1 sphere center and radius
+    expect(step2Faded.cx).toEqual(step1Sphere.cx);
+    expect(step2Faded.cy).toEqual(step1Sphere.cy);
+    expect(step2Faded.r).toEqual(step1Sphere.r);
+
+    // Step 4 brow line and Step 3 brow line match
+    const step3Brow = steps[2].layers.find((l) => l.id === 'step3-brow-line')!;
+    const step4Brow = steps[3].layers.find((l) => l.id === 'step4-browline')!;
+    expect(step4Brow.points).toEqual(step3Brow.points);
+  });
+
+  test('Correctly handles synthetic elongated and wide face shapes', () => {
+    // Elongated face (long chin)
+    const elongatedLandmarks = {
+      ...FIXTURES.frontal,
+      chin: { x: 0.50, y: 0.92 },
+      noseBase: { x: 0.50, y: 0.68 },
+    };
+    const elongatedSteps = buildLoomisSteps(elongatedLandmarks, { width: 1, height: 1 });
+    const elongatedJaw = elongatedSteps[4].layers.find((l) => l.id === 'step5-jaw-structure')!;
+    for (const pt of elongatedJaw.points!) {
+      expect(pt.y).toBeLessThanOrEqual(0.92 + 0.005);
+    }
+
+    // Wide face (broad cheekbones)
+    const wideLandmarks = {
+      ...FIXTURES.frontal,
+      leftCheek: { x: 0.18, y: 0.54 },
+      rightCheek: { x: 0.82, y: 0.54 },
+    };
+    const wideSteps = buildLoomisSteps(wideLandmarks, { width: 1, height: 1 });
+    const wideSphere = wideSteps[0].layers.find((l) => l.id === 'step1-cranial-sphere')!;
+    expect(wideSphere.r).toBeGreaterThan(0.20);
+  });
 });
 

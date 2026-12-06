@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,24 +6,37 @@ import {
   TouchableOpacity,
   ScrollView,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { COLORS } from '../src/theme/colors';
 import { getDrawings, SavedDrawing } from '../src/services/db';
-import { setPortraitFixture, appState } from '../src/services/store';
+import { setPortraitFixture, appState, subscribe } from '../src/services/store';
 import { FixtureName } from '@forma/loomis-core';
 
 export default function HomeScreen() {
   const router = useRouter();
   const [recentDrawings, setRecentDrawings] = useState<SavedDrawing[]>([]);
+  const [activeFixture, setActiveFixture] = useState(appState.fixtureName);
 
-  useEffect(() => {
-    loadDrawings();
-  }, []);
-
-  const loadDrawings = async () => {
+  const loadDrawings = useCallback(async () => {
     const items = await getDrawings();
     setRecentDrawings(items);
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadDrawings();
+      setActiveFixture(appState.fixtureName);
+    }, [loadDrawings])
+  );
+
+  useEffect(() => {
+    const unsub = subscribe(() => {
+      setActiveFixture(appState.fixtureName);
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
 
   const handleSelectPreset = (fixture: FixtureName) => {
     setPortraitFixture(fixture);
@@ -74,7 +87,7 @@ export default function HomeScreen() {
           <TouchableOpacity
             style={[
               styles.presetCard,
-              appState.fixtureName === 'frontal' && styles.presetCardActive,
+              activeFixture === 'frontal' && styles.presetCardActive,
             ]}
             onPress={() => handleSelectPreset('frontal')}
           >
@@ -86,7 +99,7 @@ export default function HomeScreen() {
           <TouchableOpacity
             style={[
               styles.presetCard,
-              appState.fixtureName === 'slight_tilt' && styles.presetCardActive,
+              activeFixture === 'slight_tilt' && styles.presetCardActive,
             ]}
             onPress={() => handleSelectPreset('slight_tilt')}
           >
@@ -98,7 +111,7 @@ export default function HomeScreen() {
           <TouchableOpacity
             style={[
               styles.presetCard,
-              appState.fixtureName === 'wide_face' && styles.presetCardActive,
+              activeFixture === 'wide_face' && styles.presetCardActive,
             ]}
             onPress={() => handleSelectPreset('wide_face')}
           >
@@ -156,6 +169,19 @@ export default function HomeScreen() {
           <Text style={styles.gridTitle}>Privacy & Data</Text>
           <Text style={styles.gridDesc}>Offline storage & reset</Text>
         </TouchableOpacity>
+
+        {__DEV__ && (
+          <TouchableOpacity
+            style={[styles.gridCard, { width: '100%', borderColor: COLORS.accent }]}
+            onPress={() => router.push('/debug')}
+          >
+            <View style={styles.gridIconCircle}>
+              <Text style={styles.gridIcon}>🛠️</Text>
+            </View>
+            <Text style={styles.gridTitle}>Dev Debug Inspector</Text>
+            <Text style={styles.gridDesc}>Landmarks, detected quad, homography matrix</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </ScrollView>
   );

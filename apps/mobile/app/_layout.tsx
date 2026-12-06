@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initDatabase } from '../src/services/db';
 import { COLORS } from '../src/theme/colors';
+import { MediaPipeWebViewHost } from '../src/components/MediaPipeWebViewHost';
 
 export default function RootLayout() {
   useEffect(() => {
@@ -12,7 +13,8 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider style={{ backgroundColor: COLORS.background }}>
-      <StatusBar style="dark" backgroundColor={COLORS.background} />
+      <StatusBar style="dark" />
+      <MediaPipeWebViewHost />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -29,8 +31,8 @@ export default function RootLayout() {
         <Stack.Screen name="ar-canvas" />
         <Stack.Screen name="gallery" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="debug" />
       </Stack>
     </SafeAreaProvider>
   );
 }
-

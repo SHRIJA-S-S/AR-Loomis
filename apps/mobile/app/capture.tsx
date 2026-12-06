@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,8 +7,10 @@ import {
   Image,
   ScrollView,
   ActivityIndicator,
+  Linking,
+  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { COLORS } from '../src/theme/colors';
 import { ConsentNoticeBanner } from '../src/components/ConsentNoticeBanner';
@@ -18,11 +20,11 @@ import {
   appState,
   setPortraitFixture,
 } from '../src/services/store';
+import { processPortraitPhoto } from '../src/services/faceMeshDetector';
 import {
   validateFaceQuality,
   FaceQuality,
-  buildLoomisSteps,
-  FIXTURES,
+  DetectorType,
   FixtureName,
 } from '@forma/loomis-core';
 
@@ -30,36 +32,60 @@ export default function CaptureScreen() {
   const router = useRouter();
   const [showConsent, setShowConsent] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(appState.imageUri);
+  const [activeFixture, setActiveFixture] = useState<FixtureName | 'custom'>(appState.fixtureName);
   const [isProcessing, setIsProcessing] = useState(false);
   const [qualityStatus, setQualityStatus] = useState<FaceQuality | null>(null);
+  const [detectorUsed, setDetectorUsed] = useState<DetectorType | 'preset'>(appState.detectorUsed);
+  const [permissionBlocked, setPermissionBlocked] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useFocusEffect(
+    useCallback(() => {
+      hasGivenConsent().then((given) => {
+        if (isMountedRef.current) {
+          setShowConsent(!given);
+        }
+      });
+      setSelectedImage(appState.imageUri);
+      setActiveFixture(appState.fixtureName);
+      setDetectorUsed(appState.detectorUsed);
+      if (appState.imageUri && appState.fixtureName === 'custom') {
+        setQualityStatus(validateFaceQuality(1, 0.6, 0.35));
+      } else if (!appState.imageUri) {
+        setQualityStatus(null);
+      }
+    }, [])
+  );
 
   useEffect(() => {
-    checkConsent();
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
-
-  const checkConsent = async () => {
-    const given = await hasGivenConsent();
-    if (!given) {
-      setShowConsent(true);
-    }
-  };
 
   const handleConsentAcknowledge = async () => {
     await setConsentGiven();
-    setShowConsent(false);
+    if (isMountedRef.current) {
+      setShowConsent(false);
+    }
   };
 
   // Launch camera
   const handleTakePhoto = async () => {
     try {
+      setPermissionBlocked(false);
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
+        setPermissionBlocked(!permission.canAskAgain && Platform.OS !== 'web');
         setQualityStatus({
           isValid: false,
           brightness: 0,
           contrast: 0,
           faceCount: 0,
-          userMessage: 'Camera permission is required to take a portrait photo.',
+          userMessage: permission.canAskAgain
+            ? 'Camera permission is required to take a portrait photo.'
+            : 'Camera permission denied. Enable camera access in Android Settings.',
         });
         return;
       }
@@ -68,84 +94,146 @@ export default function CaptureScreen() {
         allowsEditing: true,
         aspect: [3, 4],
         quality: 0.85,
+        base64: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        processCapturedImage(result.assets[0].uri);
+        const asset = result.assets[0];
+        await processCapturedImage(asset.uri, asset.base64);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Camera error:', e);
+      setQualityStatus({
+        isValid: false,
+        brightness: 0,
+        contrast: 0,
+        faceCount: 0,
+        userMessage: e?.message || 'Unable to capture photo with camera.',
+      });
     }
   };
 
   // Pick from library
   const handlePickPhoto = async () => {
     try {
+      setPermissionBlocked(false);
+      if (Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          setPermissionBlocked(!permission.canAskAgain);
+          setQualityStatus({
+            isValid: false,
+            brightness: 0,
+            contrast: 0,
+            faceCount: 0,
+            userMessage: permission.canAskAgain
+              ? 'Photo library permission is required to pick a portrait photo.'
+              : 'Photo permission denied. Enable Photos access in Android Settings.',
+          });
+          return;
+        }
+      }
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [3, 4],
         quality: 0.85,
+        base64: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        processCapturedImage(result.assets[0].uri);
+        const asset = result.assets[0];
+        await processCapturedImage(asset.uri, asset.base64);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Image picker error:', e);
+      setQualityStatus({
+        isValid: false,
+        brightness: 0,
+        contrast: 0,
+        faceCount: 0,
+        userMessage: e?.message || 'Unable to open photo gallery.',
+      });
     }
   };
 
   // Process image and validate quality
-  const processCapturedImage = (uri: string, forceQuality?: Partial<FaceQuality>) => {
+  const processCapturedImage = async (
+    uri: string,
+    base64?: string | null,
+    forceQuality?: Partial<FaceQuality>
+  ) => {
     setIsProcessing(true);
     setSelectedImage(uri);
+    setPermissionBlocked(false);
 
-    // Benchmark photo-to-first-step (< 3 s)
     const startTime = Date.now();
 
-    setTimeout(() => {
-      // Simulate on-device landmark analysis
-      const quality = forceQuality
-        ? ({
-            isValid: forceQuality.isValid ?? false,
-            brightness: forceQuality.brightness ?? 0.5,
-            contrast: forceQuality.contrast ?? 0.3,
-            faceCount: forceQuality.faceCount ?? 1,
-            errorCode: forceQuality.errorCode,
-            userMessage: forceQuality.userMessage,
-          } as FaceQuality)
-        : validateFaceQuality(1, 0.65, 0.35); // Default captured photo quality is valid
+    try {
+      // If explicit test simulation requested
+      if (forceQuality) {
+        const quality = {
+          isValid: forceQuality.isValid ?? false,
+          brightness: forceQuality.brightness ?? 0.5,
+          contrast: forceQuality.contrast ?? 0.3,
+          faceCount: forceQuality.faceCount ?? 1,
+          errorCode: forceQuality.errorCode,
+          userMessage: forceQuality.userMessage,
+        } as FaceQuality;
 
-      setQualityStatus(quality);
-      setIsProcessing(false);
+        setQualityStatus(quality);
+        return;
+      }
 
-      if (quality.isValid) {
-        const landmarks = FIXTURES[appState.fixtureName || 'frontal'];
-        const steps = buildLoomisSteps(landmarks);
+      // Execute genuine on-device pixel analysis and landmark detection
+      const result = await processPortraitPhoto(uri, base64);
+      if (!isMountedRef.current) return;
+      setQualityStatus(result.quality);
 
+      const used: DetectorType | 'preset' = result.detectorUsed || 'ycbcr_fallback';
+      setDetectorUsed(used);
+
+      if (result.quality.isValid && result.landmarks && result.steps) {
+        setActiveFixture('custom');
         updateSession({
           imageUri: uri,
-          landmarks,
-          loomisSteps: steps,
+          fixtureName: 'custom',
+          landmarks: result.landmarks,
+          loomisSteps: result.steps,
+          edgeLayers: result.edgeLayers || [],
+          decodedImage: result.decodedImage,
+          detectorUsed: used,
+          rawLandmarkCount: result.rawLandmarkCount || result.landmarks.allPoints.length,
+          lastDetectionMs: result.inferenceMs || Date.now() - startTime,
           currentStepIndex: 0,
         });
 
         const elapsedMs = Date.now() - startTime;
-        console.log(`[Forma] Photo to first step completed in ${elapsedMs}ms (< 3000ms target)`);
+        console.log(
+          `[Forma] Real photo processed into Loomis steps in ${elapsedMs}ms (detector=${used})`
+        );
       }
-    }, 450); // fast local on-device processing ~450ms
+    } finally {
+      if (isMountedRef.current) {
+        setIsProcessing(false);
+      }
+    }
   };
 
   const handleUsePreset = (fixture: FixtureName) => {
     setPortraitFixture(fixture);
+    setActiveFixture(fixture);
     setSelectedImage(null);
+    setDetectorUsed('preset');
+    setPermissionBlocked(false);
     setQualityStatus(validateFaceQuality(1, 0.60, 0.40));
   };
 
   const handleSimulateQualityError = (type: 'DARK_PHOTO' | 'NO_FACE' | 'MULTI_FACE') => {
+    const localSimUri = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     if (type === 'DARK_PHOTO') {
-      processCapturedImage('https://placeholder.invalid/dark.jpg', {
+      processCapturedImage(localSimUri, null, {
         isValid: false,
         brightness: 0.08,
         contrast: 0.04,
@@ -154,7 +242,7 @@ export default function CaptureScreen() {
         userMessage: 'Photo is too dark. Please take or pick a brighter photo with clear lighting.',
       });
     } else if (type === 'NO_FACE') {
-      processCapturedImage('https://placeholder.invalid/noface.jpg', {
+      processCapturedImage(localSimUri, null, {
         isValid: false,
         brightness: 0.60,
         contrast: 0.30,
@@ -163,7 +251,7 @@ export default function CaptureScreen() {
         userMessage: 'No face detected. Please ensure the portrait is clearly visible and facing the camera.',
       });
     } else if (type === 'MULTI_FACE') {
-      processCapturedImage('https://placeholder.invalid/multiface.jpg', {
+      processCapturedImage(localSimUri, null, {
         isValid: false,
         brightness: 0.60,
         contrast: 0.30,
@@ -206,7 +294,7 @@ export default function CaptureScreen() {
           <View style={styles.placeholderBox}>
             <Text style={styles.placeholderIcon}>👤</Text>
             <Text style={styles.placeholderTitle}>
-              Using '{appState.fixtureName}' Calibrated Portrait
+              Using '{activeFixture}' Calibrated Portrait
             </Text>
             <Text style={styles.placeholderSub}>
               Take a photo or choose an image below to analyze a custom subject
@@ -229,6 +317,14 @@ export default function CaptureScreen() {
           <View style={styles.errorTextCol}>
             <Text style={styles.errorTitle}>Quality Check Notice</Text>
             <Text style={styles.errorMessage}>{qualityStatus.userMessage}</Text>
+            {permissionBlocked && (
+              <TouchableOpacity
+                style={{ marginTop: 8, alignSelf: 'flex-start', paddingVertical: 4, paddingHorizontal: 10, backgroundColor: COLORS.error, borderRadius: 6 }}
+                onPress={() => Linking.openSettings()}
+              >
+                <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>Open Settings</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       )}
@@ -236,9 +332,18 @@ export default function CaptureScreen() {
       {qualityStatus && qualityStatus.isValid && (
         <View style={styles.successBanner}>
           <Text style={styles.successIcon}>✓</Text>
-          <Text style={styles.successMessage}>
-            Face detected clearly. Landmarks ready for Loomis construction!
-          </Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.successMessage}>
+              Face detected cleanly. Landmarks ready for Loomis construction!
+            </Text>
+            <Text style={{ fontSize: 11, color: detectorUsed === 'ycbcr_fallback' ? '#92400E' : '#1B5E20', marginTop: 2, fontWeight: '600' }}>
+              {detectorUsed === 'ycbcr_fallback'
+                ? '⚠️ Fallback detector (YCbCr heuristic) used — MediaPipe unavailable'
+                : detectorUsed === 'mediapipe'
+                ? '✓ Primary detector: MediaPipe Face Landmarker (offline)'
+                : 'Preset reference fixture active'}
+            </Text>
+          </View>
         </View>
       )}
 
@@ -260,7 +365,7 @@ export default function CaptureScreen() {
           <TouchableOpacity
             style={[
               styles.presetChip,
-              appState.fixtureName === 'frontal' && styles.presetChipActive,
+              activeFixture === 'frontal' && styles.presetChipActive,
             ]}
             onPress={() => handleUsePreset('frontal')}
           >
@@ -269,7 +374,7 @@ export default function CaptureScreen() {
           <TouchableOpacity
             style={[
               styles.presetChip,
-              appState.fixtureName === 'slight_tilt' && styles.presetChipActive,
+              activeFixture === 'slight_tilt' && styles.presetChipActive,
             ]}
             onPress={() => handleUsePreset('slight_tilt')}
           >
@@ -278,7 +383,7 @@ export default function CaptureScreen() {
           <TouchableOpacity
             style={[
               styles.presetChip,
-              appState.fixtureName === 'wide_face' && styles.presetChipActive,
+              activeFixture === 'wide_face' && styles.presetChipActive,
             ]}
             onPress={() => handleUsePreset('wide_face')}
           >
@@ -398,7 +503,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   processingOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(247, 244, 238, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',

@@ -21,6 +21,9 @@ interface HomographyPaperOverlayProps {
   isFlipped: boolean;
   showGrid: boolean;
   isLocked: boolean;
+  overlayScale?: number;
+  offsetX?: number;
+  offsetY?: number;
 }
 
 const COLOR_MAP: Record<OverlayColor, string> = {
@@ -28,6 +31,20 @@ const COLOR_MAP: Record<OverlayColor, string> = {
   cyan: '#00E5FF',
   red: '#FF334B',
 };
+
+function parsePathDataPoints(d: string): Point2D[] {
+  const pts: Point2D[] = [];
+  const regex = /([ML])\s*([-\d.]+)\s+([-\d.]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(d)) !== null) {
+    const x = parseFloat(match[2]);
+    const y = parseFloat(match[3]);
+    if (!isNaN(x) && !isNaN(y)) {
+      pts.push({ x, y });
+    }
+  }
+  return pts;
+}
 
 export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
   layers,
@@ -39,6 +56,9 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
   overlayColor,
   isFlipped,
   showGrid,
+  overlayScale = 0.85,
+  offsetX = 0.075,
+  offsetY = 0.175,
 }) => {
   const activeColor = COLOR_MAP[overlayColor];
 
@@ -48,9 +68,9 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
     if (isFlipped) {
       px = 1 - px;
     }
-    // Scale y to A4 aspect ratio space [0, 1.4142] centered on paper
-    const paperX = px;
-    const paperY = p.y * A4_ASPECT_RATIO;
+    // Scale and position proportionally in A4 aspect ratio space [0, 1] x [0, 1.4142]
+    const paperX = offsetX + px * overlayScale;
+    const paperY = offsetY + p.y * overlayScale * 1.25;
 
     if (homography) {
       const transformed = homography.transformPoint({ x: paperX, y: paperY });
@@ -61,8 +81,8 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
     }
 
     // Fallback: bilinear interpolation between paper corners
-    const u = px;
-    const v = p.y;
+    const u = Math.max(0, Math.min(1, paperX));
+    const v = Math.max(0, Math.min(1, paperY / A4_ASPECT_RATIO));
     const top = {
       x: paperCorners[0].x + u * (paperCorners[1].x - paperCorners[0].x),
       y: paperCorners[0].y + u * (paperCorners[1].y - paperCorners[0].y),
@@ -98,15 +118,26 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
 
     const strokeWidth = (layer.style.strokeWidth || 0.005) * viewWidth;
 
-    if (layer.type === 'circle' && layer.cx !== undefined && layer.cy !== undefined && layer.r !== undefined) {
-      // Approximate circle using 32 perimeter points transformed by homography
+    if (
+      (layer.type === 'circle' || layer.type === 'ellipse' || layer.rx !== undefined) &&
+      layer.cx !== undefined &&
+      layer.cy !== undefined
+    ) {
+      const rx = layer.rx !== undefined ? layer.rx : layer.r || 0.1;
+      const ry = layer.ry !== undefined ? layer.ry : layer.r || 0.1;
+      const rotRad = ((layer.rotation || 0) * Math.PI) / 180;
+      const cosRot = Math.cos(rotRad);
+      const sinRot = Math.sin(rotRad);
+
       const numPoints = 32;
       const pts: Point2D[] = [];
       for (let i = 0; i <= numPoints; i++) {
         const theta = (i / numPoints) * 2 * Math.PI;
+        const ex = rx * Math.cos(theta);
+        const ey = ry * Math.sin(theta);
         const normPt = {
-          x: layer.cx + layer.r * Math.cos(theta),
-          y: layer.cy + layer.r * Math.sin(theta),
+          x: layer.cx + (ex * cosRot - ey * sinRot),
+          y: layer.cy + (ex * sinRot + ey * cosRot),
         };
         pts.push(mapPoint(normPt));
       }
@@ -162,22 +193,28 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
       );
     }
 
-    if (layer.type === 'path' && layer.points && layer.points.length > 0) {
-      const mapped = layer.points.map(mapPoint);
-      const d = mapped
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-        .join(' ');
-      return (
-        <Path
-          key={layer.id}
-          d={d}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          fill="none"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      );
+    if (layer.type === 'path') {
+      let pts = layer.points;
+      if ((!pts || pts.length === 0) && layer.pathData) {
+        pts = parsePathDataPoints(layer.pathData);
+      }
+      if (pts && pts.length > 0) {
+        const mapped = pts.map(mapPoint);
+        const d = mapped
+          .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+          .join(' ');
+        return (
+          <Path
+            key={layer.id}
+            d={d}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      }
     }
 
     return null;

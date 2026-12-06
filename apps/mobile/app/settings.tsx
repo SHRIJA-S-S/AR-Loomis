@@ -10,6 +10,7 @@ import {
 import { useRouter } from 'expo-router';
 import { COLORS } from '../src/theme/colors';
 import { deleteAllData } from '../src/services/db';
+import { resetSession, appState } from '../src/services/store';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -18,7 +19,8 @@ export default function SettingsScreen() {
   const handleDeleteAllData = async () => {
     try {
       await deleteAllData();
-      setWipeFeedback('All local data, SQLite tables, and cached preferences have been permanently deleted.');
+      resetSession();
+      setWipeFeedback('All local data, SQLite records, saved image files, session state, and consent preferences have been permanently deleted.');
     } catch (e) {
       console.error('Delete error:', e);
     }

@@ -121,9 +121,12 @@ export interface DetectedFace {
   quality: FaceQuality;
 }
 
+export type DetectorType = 'mediapipe' | 'ycbcr_fallback' | 'mock';
+
 export interface LandmarkDetectorResult {
   faces: DetectedFace[];
   quality: FaceQuality;
+  detectorType?: DetectorType;
 }
 
 export interface ImageDataLike {
@@ -138,15 +141,45 @@ export interface LandmarkDetector {
 
 export type PaperCornerTuple = [Point2D, Point2D, Point2D, Point2D]; // [TL, TR, BR, BL]
 
+export type PaperFailureReason =
+  | 'none'
+  | 'frame_too_dark'
+  | 'no_contrast'
+  | 'no_quad_found'
+  | 'bad_ratio'
+  | 'too_small'
+  | 'too_large'
+  | 'not_convex';
+
+export interface PaperStageTimings {
+  grayscaleMs: number;
+  blurMs: number;
+  edgeThresholdMs: number;
+  contourQuadMs: number;
+  totalMs: number;
+}
+
 export interface PaperDetectionResult {
   detected: boolean;
   corners: PaperCornerTuple | null;
   confidence: number;
-  aspectRatio: number; // target A4 is ~1.414 (height / width)
+  aspectRatio: number; // target A4 is ~1.414 (height / width) or ~0.707 landscape
+  orientation?: 'portrait' | 'landscape' | 'none';
+  failureReason?: PaperFailureReason;
+  failureMessage?: string;
+  stagesMs?: PaperStageTimings;
+  stats?: {
+    meanLuma: number;
+    minLuma: number;
+    maxLuma: number;
+    stdLuma: number;
+    areaFraction: number;
+    strategyUsed?: 'adaptive_bright' | 'edge_contour' | 'none';
+  };
 }
 
 export interface PaperDetector {
-  detect(image: ImageDataLike): Promise<PaperDetectionResult>;
+  detect(image?: ImageDataLike): Promise<PaperDetectionResult>;
 }
 
 export interface HomographyMatrix {

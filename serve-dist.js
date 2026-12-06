@@ -14,6 +14,9 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm',
+  '.mpjs': 'text/javascript',
+  '.task': 'application/octet-stream',
 };
 
 const server = http.createServer((req, res) => {

@@ -1,0 +1,168 @@
+{
+  "generatedAt": "2026-12-06T09:05:36.454Z",
+  "syntheticGeometrySuiteCount": 10,
+  "syntheticResults": [
+    {
+      "id": "synth_01_fair_frontal",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Balanced Frontal Proportions",
+      "description": "Parametric normalized landmark fixture (0° roll), NOT a real camera photo.",
+      "tiltDeg": 0,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_02_deep_melanin_tilt",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] +14° Roll Tilt Fixture",
+      "description": "Parametric rotated landmark fixture (+14°), NOT a real camera photo.",
+      "tiltDeg": 14,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_03_glasses_square_jaw",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Wide Square Jaw Fixture",
+      "description": "Parametric broad mandibular fixture (-3° roll), NOT a real camera photo.",
+      "tiltDeg": -3,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_04_heavy_beard",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Elongated Jaw / Beard Bounds Fixture",
+      "description": "Parametric occluded mandible bounds (2° roll), NOT a real camera photo.",
+      "tiltDeg": 2,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_05_long_hair_bangs",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Lowered Brow / High Cranium Fixture",
+      "description": "Parametric narrow face fixture (-5° roll), NOT a real camera photo.",
+      "tiltDeg": -5,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_06_wide_zygomatic_tilt",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Wide Zygomatic Arch +6° Tilt",
+      "description": "Parametric wide-cheekbone fixture (6° roll), NOT a real camera photo.",
+      "tiltDeg": 6,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_07_lower_subnasale",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Longer Midface Fixture",
+      "description": "Parametric lower subnasale fixture (-2° roll), NOT a real camera photo.",
+      "tiltDeg": -2,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_08_side_tilt_8deg",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Offset Centerline +8° Tilt",
+      "description": "Parametric shifted-centerline fixture (+8° roll), NOT a real camera photo.",
+      "tiltDeg": 8,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_09_leptoprosopic",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Narrow Leptoprosopic Face Fixture",
+      "description": "Parametric tall-face fixture (-4° roll), NOT a real camera photo.",
+      "tiltDeg": -4,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    },
+    {
+      "id": "synth_10_compact_chin",
+      "kind": "SYNTHETIC",
+      "name": "[SYNTHETIC] Compact Chin / Large Cranium Fixture",
+      "description": "Parametric juvenile-ratio fixture (+3° roll), NOT a real camera photo.",
+      "tiltDeg": 3,
+      "stepCount": 5,
+      "validation": {
+        "step1CraniumSphereFitted": true,
+        "step2SideCutsEstablished": true,
+        "step3MidlineContinuous": true,
+        "step4ThirdsDivided": true,
+        "step5MandibleAnatomicallyClamped": true
+      },
+      "status": "PASS_SYNTHETIC"
+    }
+  ],
+  "realConsentedSampleCount": 0,
+  "realSampleResults": []
+}

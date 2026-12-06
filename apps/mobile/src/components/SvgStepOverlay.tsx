@@ -165,6 +165,7 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
         width={width}
         height={height}
         viewBox="0 0 1 1"
+        preserveAspectRatio="none"
         style={StyleSheet.absoluteFill}
       >
         <G>{activeLayers.filter((l) => l.type === 'path').map(renderLayer)}</G>

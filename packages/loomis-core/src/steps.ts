@@ -13,6 +13,7 @@ import {
   createEllipsePath,
   createPolylinePath,
   normalize,
+  dot,
 } from './geometry';
 
 /**
@@ -29,54 +30,88 @@ export function buildLoomisSteps(
   landmarks: FacialLandmarks,
   size: Size = { width: 1, height: 1 }
 ): Step[] {
-  // 1. Core anatomical landmarks (normalize to 0-1)
-  const chin = { x: landmarks.chin.x / size.width, y: landmarks.chin.y / size.height };
-  const browCenter = { x: landmarks.browCenter.x / size.width, y: landmarks.browCenter.y / size.height };
-  const noseBase = { x: landmarks.noseBase.x / size.width, y: landmarks.noseBase.y / size.height };
-  const leftCheek = { x: landmarks.leftCheek.x / size.width, y: landmarks.leftCheek.y / size.height };
-  const rightCheek = { x: landmarks.rightCheek.x / size.width, y: landmarks.rightCheek.y / size.height };
-  const leftPupil = { x: landmarks.leftPupil.x / size.width, y: landmarks.leftPupil.y / size.height };
-  const rightPupil = { x: landmarks.rightPupil.x / size.width, y: landmarks.rightPupil.y / size.height };
+  // Determine aspect ratio for isotropic Euclidean geometry calculations
+  const ar = size.width > 0 && size.height > 0 ? size.height / size.width : 1;
+  const toNorm = (p: Point2D): Point2D => ({
+    x: p.x > 1.05 && size.width > 0 ? p.x / size.width : p.x,
+    y: p.y > 1.05 && size.height > 0 ? p.y / size.height : p.y,
+  });
+  const toIso = (p: Point2D): Point2D => {
+    const n = toNorm(p);
+    return { x: n.x, y: n.y * ar };
+  };
+  const fromIso = (p: Point2D): Point2D => ({ x: p.x, y: p.y / ar });
+
+  // 1. Core anatomical landmarks converted to isotropic Euclidean space
+  const chinIso = toIso(landmarks.chin);
+  const browCenterIso = toIso(landmarks.browCenter);
+  const noseBaseIso = toIso(landmarks.noseBase);
+  const leftCheekIso = toIso(landmarks.leftCheek);
+  const rightCheekIso = toIso(landmarks.rightCheek);
+  const leftPupilIso = toIso(landmarks.leftPupil);
+  const rightPupilIso = toIso(landmarks.rightPupil);
+
+  // Normalized (0-1) coordinates for direct output rendering
+  const chin = fromIso(chinIso);
+  const browCenter = fromIso(browCenterIso);
+  const noseBase = fromIso(noseBaseIso);
+  const leftCheek = fromIso(leftCheekIso);
+  const rightCheek = fromIso(rightCheekIso);
 
   // 2. Head orientation (roll tilt angle)
-  const tiltAngle = Math.atan2(rightPupil.y - leftPupil.y, rightPupil.x - leftPupil.x);
+  const tiltAngle = Math.atan2(rightPupilIso.y - leftPupilIso.y, rightPupilIso.x - leftPupilIso.x);
   const tiltDeg = (tiltAngle * 180) / Math.PI;
 
-  // Axial unit vector pointing from brow towards chin
-  const browToChinVec = { x: chin.x - browCenter.x, y: chin.y - browCenter.y };
-  const downVec = normalize(browToChinVec);
-  // Upward vector (from brow towards skull top)
-  const upVec = { x: -downVec.x, y: -downVec.y };
-  // Perpendicular vector across face pointing from subject's right to left (image screen left-to-right, +x)
-  const acrossVec = { x: downVec.y, y: -downVec.x };
+  // Axial unit vectors in isotropic space
+  const acrossVecIso = { x: Math.cos(tiltAngle), y: Math.sin(tiltAngle) };
+  const downVecIso = { x: -Math.sin(tiltAngle), y: Math.cos(tiltAngle) };
+  const upVecIso = { x: Math.sin(tiltAngle), y: -Math.cos(tiltAngle) };
 
-  // 3. Proportions
-  const browToNoseDist = distance(browCenter, noseBase);
-  const noseToChinDist = distance(noseBase, chin);
-  // One Loomis Third unit
-  const thirdUnit = (browToNoseDist + noseToChinDist) / 2 || 0.18;
-  const cheekWidth = distance(leftCheek, rightCheek) || 0.38;
+  // 3. Proportions & Loomis Units
+  const browProj = dot(browCenterIso, downVecIso);
+  const noseProj = dot(noseBaseIso, downVecIso);
+  const chinProj = dot(chinIso, downVecIso);
 
-  // Sphere radius: Loomis cranial ball is typically slightly wider than cheekbones before side cuts
-  const craniumRadius = Math.max(cheekWidth * 0.58, thirdUnit * 1.55);
+  const browToNoseDistIso = Math.max(0.04, noseProj - browProj);
+  const noseToChinDistIso = Math.max(0.04, chinProj - noseProj);
 
-  // Cranium center: slightly above brow center along the cranial axis
-  const craniumCenter: Point2D = {
-    x: browCenter.x + upVec.x * (craniumRadius * 0.28),
-    y: browCenter.y + upVec.y * (craniumRadius * 0.28),
+  // Classical Loomis Third Unit
+  const thirdUnitIso = (browToNoseDistIso + noseToChinDistIso) / 2 || 0.18;
+  const cheekWidthIso = distance(leftCheekIso, rightCheekIso) || (thirdUnitIso * 2.0);
+
+  // 4. Cranium Center & Radius
+  // In Andrew Loomis's canonical construction:
+  // - The cranial sphere bottom touches the base of the nose
+  // - The brow line is the equator of the cranial ball
+  // - The cranial apex touches the vertex of the skull
+  const centerShiftIso = thirdUnitIso * 0.12;
+  const craniumCenterIso: Point2D = {
+    x: browCenterIso.x + upVecIso.x * centerShiftIso,
+    y: browCenterIso.y + upVecIso.y * centerShiftIso,
   };
+
+  const rFromNose = browToNoseDistIso + centerShiftIso;
+  const craniumRadiusIso = Math.min(
+    Math.max(rFromNose, cheekWidthIso * 0.48),
+    cheekWidthIso * 0.65
+  );
+
+  const craniumCenter = fromIso(craniumCenterIso);
+  const craniumRadius = craniumRadiusIso; // SVG circle radius in width fraction
 
   // Hairline position: 1 thirdUnit above brow
-  const hairlinePos: Point2D = {
-    x: browCenter.x + upVec.x * thirdUnit,
-    y: browCenter.y + upVec.y * thirdUnit,
+  const hairlinePosIso: Point2D = {
+    x: browCenterIso.x + upVecIso.x * thirdUnitIso,
+    y: browCenterIso.y + upVecIso.y * thirdUnitIso,
   };
+  const hairlinePos = fromIso(hairlinePosIso);
 
   // Top of skull: craniumCenter + upVec * craniumRadius
-  const skullTopPos: Point2D = {
-    x: craniumCenter.x + upVec.x * craniumRadius,
-    y: craniumCenter.y + upVec.y * craniumRadius,
+  const skullTopPosIso: Point2D = {
+    x: craniumCenterIso.x + upVecIso.x * craniumRadiusIso,
+    y: craniumCenterIso.y + upVecIso.y * craniumRadiusIso,
   };
+  const skullTopPos = fromIso(skullTopPosIso);
 
   // Colors & styles
   const primaryStroke = '#D96B43'; // warm terracotta
@@ -120,19 +155,24 @@ export function buildLoomisSteps(
   // STEP 2: Side Cuts (~1/6th width)
   // ==========================================
   // In Loomis, side cuts slice ~1/6th off both sides of the cranium sphere.
-  // The side circle/ellipse radius is roughly 2/3 of craniumRadius.
-  const sideEllipseRx = craniumRadius * 0.28;
-  const sideEllipseRy = craniumRadius * 0.65;
-  const cutOffset = craniumRadius * 0.72;
+  // The side circle/ellipse vertical radius extends between hairline and nose base.
+  const cutOffsetIso = craniumRadiusIso * 0.68;
+  const sideEllipseRyIso = thirdUnitIso;
+  const sideEllipseRxIso = craniumRadiusIso * 0.28;
 
-  const leftSideCenter: Point2D = {
-    x: craniumCenter.x - acrossVec.x * cutOffset,
-    y: craniumCenter.y - acrossVec.y * cutOffset,
+  const leftSideCenterIso: Point2D = {
+    x: craniumCenterIso.x - acrossVecIso.x * cutOffsetIso,
+    y: craniumCenterIso.y - acrossVecIso.y * cutOffsetIso,
   };
-  const rightSideCenter: Point2D = {
-    x: craniumCenter.x + acrossVec.x * cutOffset,
-    y: craniumCenter.y + acrossVec.y * cutOffset,
+  const rightSideCenterIso: Point2D = {
+    x: craniumCenterIso.x + acrossVecIso.x * cutOffsetIso,
+    y: craniumCenterIso.y + acrossVecIso.y * cutOffsetIso,
   };
+
+  const leftSideCenter = fromIso(leftSideCenterIso);
+  const rightSideCenter = fromIso(rightSideCenterIso);
+  const sideEllipseRx = sideEllipseRxIso;
+  const sideEllipseRy = sideEllipseRyIso / ar;
 
   const step2Layers: StepLayer[] = [
     // Retain step 1 cranium faintly
@@ -187,14 +227,14 @@ export function buildLoomisSteps(
       id: 'step2-left-cross-v',
       type: 'line',
       points: [
-        {
-          x: leftSideCenter.x + upVec.x * sideEllipseRy,
-          y: leftSideCenter.y + upVec.y * sideEllipseRy,
-        },
-        {
-          x: leftSideCenter.x + downVec.x * sideEllipseRy,
-          y: leftSideCenter.y + downVec.y * sideEllipseRy,
-        },
+        fromIso({
+          x: leftSideCenterIso.x + upVecIso.x * sideEllipseRyIso,
+          y: leftSideCenterIso.y + upVecIso.y * sideEllipseRyIso,
+        }),
+        fromIso({
+          x: leftSideCenterIso.x + downVecIso.x * sideEllipseRyIso,
+          y: leftSideCenterIso.y + downVecIso.y * sideEllipseRyIso,
+        }),
       ],
       style: { stroke: fadedStroke, strokeWidth: 0.002, strokeDasharray: '0.005, 0.005' },
     },
@@ -202,14 +242,14 @@ export function buildLoomisSteps(
       id: 'step2-right-cross-v',
       type: 'line',
       points: [
-        {
-          x: rightSideCenter.x + upVec.x * sideEllipseRy,
-          y: rightSideCenter.y + upVec.y * sideEllipseRy,
-        },
-        {
-          x: rightSideCenter.x + downVec.x * sideEllipseRy,
-          y: rightSideCenter.y + downVec.y * sideEllipseRy,
-        },
+        fromIso({
+          x: rightSideCenterIso.x + upVecIso.x * sideEllipseRyIso,
+          y: rightSideCenterIso.y + upVecIso.y * sideEllipseRyIso,
+        }),
+        fromIso({
+          x: rightSideCenterIso.x + downVecIso.x * sideEllipseRyIso,
+          y: rightSideCenterIso.y + downVecIso.y * sideEllipseRyIso,
+        }),
       ],
       style: { stroke: fadedStroke, strokeWidth: 0.002, strokeDasharray: '0.005, 0.005' },
     },
@@ -218,32 +258,81 @@ export function buildLoomisSteps(
   // ==========================================
   // STEP 3: Center Line + Brow Line
   // ==========================================
-  // Sagittal center line runs from skull top through browCenter, noseBase, down to chin
-  const centerLinePoints: Point2D[] = [
-    skullTopPos,
-    hairlinePos,
-    browCenter,
-    noseBase,
-    chin,
-  ];
+  // Sagittal center line runs through real anatomical landmarks:
+  // skullTop -> hairline -> browCenter -> noseBridge -> noseBase -> mouth -> chin
+  const centerLinePoints: Point2D[] = [skullTopPos, hairlinePos];
+
+  if (landmarks.foreheadEstimate) {
+    const fh = fromIso(toIso(landmarks.foreheadEstimate));
+    centerLinePoints.push(fh);
+  }
+
+  centerLinePoints.push(browCenter);
+
+  if (landmarks.noseBridge && landmarks.noseBridge.length > 0) {
+    for (const nb of landmarks.noseBridge) {
+      centerLinePoints.push(toNorm(nb));
+    }
+  } else {
+    centerLinePoints.push(
+      fromIso({
+        x: browCenterIso.x + downVecIso.x * (browToNoseDistIso * 0.5),
+        y: browCenterIso.y + downVecIso.y * (browToNoseDistIso * 0.5),
+      })
+    );
+  }
+
+  centerLinePoints.push(noseBase);
+
+  if (landmarks.outerMouth && landmarks.outerMouth.length >= 10) {
+    const topLip = landmarks.outerMouth[3] || landmarks.outerMouth[2];
+    const botLip = landmarks.outerMouth[9] || landmarks.outerMouth[8];
+    const mouthCenter = midpoint(toNorm(topLip), toNorm(botLip));
+    centerLinePoints.push(mouthCenter);
+  } else {
+    centerLinePoints.push(
+      fromIso({
+        x: noseBaseIso.x + downVecIso.x * (noseToChinDistIso * 0.35),
+        y: noseBaseIso.y + downVecIso.y * (noseToChinDistIso * 0.35),
+      })
+    );
+  }
+
+  centerLinePoints.push(chin);
 
   // Brow line curve across the front of the cranium sphere between side cut centers
-  const browLineLeft: Point2D = {
-    x: browCenter.x - acrossVec.x * (craniumRadius * 0.85),
-    y: browCenter.y - acrossVec.y * (craniumRadius * 0.85),
+  const browLineLeftIso: Point2D = {
+    x: browCenterIso.x - acrossVecIso.x * cutOffsetIso,
+    y: browCenterIso.y - acrossVecIso.y * cutOffsetIso,
   };
-  const browLineRight: Point2D = {
-    x: browCenter.x + acrossVec.x * (craniumRadius * 0.85),
-    y: browCenter.y + acrossVec.y * (craniumRadius * 0.85),
+  const browLineRightIso: Point2D = {
+    x: browCenterIso.x + acrossVecIso.x * cutOffsetIso,
+    y: browCenterIso.y + acrossVecIso.y * cutOffsetIso,
   };
+
+  const browLineLeft = fromIso(browLineLeftIso);
+  const browLineRight = fromIso(browLineRightIso);
+
+  // Polyline passing cleanly through browCenter and eyebrows across temple cuts
+  const browEquatorPoints: Point2D[] = [browLineLeft];
+  if (landmarks.leftEyebrow && landmarks.leftEyebrow.length >= 3) {
+    const lb = landmarks.leftEyebrow[Math.floor(landmarks.leftEyebrow.length / 2)];
+    browEquatorPoints.push(toNorm(lb));
+  }
+  browEquatorPoints.push(browCenter);
+  if (landmarks.rightEyebrow && landmarks.rightEyebrow.length >= 3) {
+    const rb = landmarks.rightEyebrow[Math.floor(landmarks.rightEyebrow.length / 2)];
+    browEquatorPoints.push(toNorm(rb));
+  }
+  browEquatorPoints.push(browLineRight);
 
   const step3Layers: StepLayer[] = [
     ...step2Layers.map((l) => ({ ...l, style: { ...l.style, stroke: fadedStroke } })),
-    // Brow line arc
+    // Brow line arc / equator
     {
       id: 'step3-brow-line',
-      type: 'line',
-      points: [browLineLeft, browLineRight],
+      type: 'polyline',
+      points: browEquatorPoints,
       style: {
         stroke: primaryStroke,
         strokeWidth: 0.005,
@@ -266,18 +355,36 @@ export function buildLoomisSteps(
   // ==========================================
   // STEP 4: Nose-Base + Chin Lines (The Thirds)
   // ==========================================
-  const thirdsSpan = craniumRadius * 0.75;
+  const thirdsSpanIso = craniumRadiusIso * 0.72;
   const hairlineLine: [Point2D, Point2D] = [
-    { x: hairlinePos.x - acrossVec.x * thirdsSpan, y: hairlinePos.y - acrossVec.y * thirdsSpan },
-    { x: hairlinePos.x + acrossVec.x * thirdsSpan, y: hairlinePos.y + acrossVec.y * thirdsSpan },
+    fromIso({
+      x: hairlinePosIso.x - acrossVecIso.x * (thirdsSpanIso * 0.75),
+      y: hairlinePosIso.y - acrossVecIso.y * (thirdsSpanIso * 0.75),
+    }),
+    fromIso({
+      x: hairlinePosIso.x + acrossVecIso.x * (thirdsSpanIso * 0.75),
+      y: hairlinePosIso.y + acrossVecIso.y * (thirdsSpanIso * 0.75),
+    }),
   ];
   const noseBaseLine: [Point2D, Point2D] = [
-    { x: noseBase.x - acrossVec.x * (thirdsSpan * 0.9), y: noseBase.y - acrossVec.y * (thirdsSpan * 0.9) },
-    { x: noseBase.x + acrossVec.x * (thirdsSpan * 0.9), y: noseBase.y + acrossVec.y * (thirdsSpan * 0.9) },
+    fromIso({
+      x: noseBaseIso.x - acrossVecIso.x * (thirdsSpanIso * 0.85),
+      y: noseBaseIso.y - acrossVecIso.y * (thirdsSpanIso * 0.85),
+    }),
+    fromIso({
+      x: noseBaseIso.x + acrossVecIso.x * (thirdsSpanIso * 0.85),
+      y: noseBaseIso.y + acrossVecIso.y * (thirdsSpanIso * 0.85),
+    }),
   ];
   const chinLine: [Point2D, Point2D] = [
-    { x: chin.x - acrossVec.x * (thirdsSpan * 0.55), y: chin.y - acrossVec.y * (thirdsSpan * 0.55) },
-    { x: chin.x + acrossVec.x * (thirdsSpan * 0.55), y: chin.y + acrossVec.y * (thirdsSpan * 0.55) },
+    fromIso({
+      x: chinIso.x - acrossVecIso.x * (thirdsSpanIso * 0.45),
+      y: chinIso.y - acrossVecIso.y * (thirdsSpanIso * 0.45),
+    }),
+    fromIso({
+      x: chinIso.x + acrossVecIso.x * (thirdsSpanIso * 0.45),
+      y: chinIso.y + acrossVecIso.y * (thirdsSpanIso * 0.45),
+    }),
   ];
 
   const step4Layers: StepLayer[] = [
@@ -293,8 +400,8 @@ export function buildLoomisSteps(
     // Brow line
     {
       id: 'step4-browline',
-      type: 'line',
-      points: [browLineLeft, browLineRight],
+      type: 'polyline',
+      points: browEquatorPoints,
       style: { stroke: primaryStroke, strokeWidth: 0.004 },
       label: 'Brow Line (2/3)',
     },
@@ -320,33 +427,89 @@ export function buildLoomisSteps(
   // STEP 5: Jaw from Landmarks + Cheekbone Width
   // ==========================================
   // Jaw construction connects:
-  // Cheekbone / side cut bottom -> jaw corner (gonion) -> chin box
-  const jawlinePoints = landmarks.jawline.map((p) => ({
-    x: p.x / size.width,
-    y: p.y / size.height,
-  }));
-
-  // Cheekbone width line across zygomatic arches
+  // Cheekbone / zygomatic arch -> jaw corner (gonion) -> chin box
   const cheekboneLine: [Point2D, Point2D] = [leftCheek, rightCheek];
 
-  // Construct structured Loomis jaw polygonal planes
-  const leftGonion = jawlinePoints[3] || {
-    x: leftSideCenter.x + downVec.x * sideEllipseRy * 1.3,
-    y: leftSideCenter.y + downVec.y * sideEllipseRy * 1.3,
-  };
-  const rightGonion = jawlinePoints[13] || {
-    x: rightSideCenter.x + downVec.x * sideEllipseRy * 1.3,
-    y: rightSideCenter.y + downVec.y * sideEllipseRy * 1.3,
-  };
+  let leftGonionIso: Point2D;
+  let rightGonionIso: Point2D;
+  let chinLeftIso: Point2D;
+  let chinRightIso: Point2D;
 
-  const chinLeft = jawlinePoints[7] || {
-    x: chin.x - acrossVec.x * (thirdUnit * 0.25),
-    y: chin.y - acrossVec.y * (thirdUnit * 0.25),
-  };
-  const chinRight = jawlinePoints[9] || {
-    x: chin.x + acrossVec.x * (thirdUnit * 0.25),
-    y: chin.y + acrossVec.y * (thirdUnit * 0.25),
-  };
+  if (landmarks.jawline && landmarks.jawline.length >= 17) {
+    const rawLG = toIso({
+      x: landmarks.jawline[4].x,
+      y: landmarks.jawline[4].y,
+    });
+    const rawRG = toIso({
+      x: landmarks.jawline[12].x,
+      y: landmarks.jawline[12].y,
+    });
+    const rawCL = toIso({
+      x: (landmarks.jawline[6] || landmarks.jawline[7]).x,
+      y: (landmarks.jawline[6] || landmarks.jawline[7]).y,
+    });
+    const rawCR = toIso({
+      x: (landmarks.jawline[10] || landmarks.jawline[9]).x,
+      y: (landmarks.jawline[10] || landmarks.jawline[9]).y,
+    });
+
+    // Anatomical constraints: Gonion MUST remain above the chin line along downVec
+    const maxGonionProj = noseProj + (chinProj - noseProj) * 0.68;
+    const lgProj = dot(rawLG, downVecIso);
+    if (lgProj > maxGonionProj) {
+      const diff = lgProj - maxGonionProj;
+      rawLG.x -= downVecIso.x * diff;
+      rawLG.y -= downVecIso.y * diff;
+    }
+    const rgProj = dot(rawRG, downVecIso);
+    if (rgProj > maxGonionProj) {
+      const diff = rgProj - maxGonionProj;
+      rawRG.x -= downVecIso.x * diff;
+      rawRG.y -= downVecIso.y * diff;
+    }
+
+    // Chin tubercles must not drop below chin tip
+    const clProj = dot(rawCL, downVecIso);
+    if (clProj > chinProj) {
+      const diff = clProj - chinProj;
+      rawCL.x -= downVecIso.x * diff;
+      rawCL.y -= downVecIso.y * diff;
+    }
+    const crProj = dot(rawCR, downVecIso);
+    if (crProj > chinProj) {
+      const diff = crProj - chinProj;
+      rawCR.x -= downVecIso.x * diff;
+      rawCR.y -= downVecIso.y * diff;
+    }
+
+    leftGonionIso = rawLG;
+    rightGonionIso = rawRG;
+    chinLeftIso = rawCL;
+    chinRightIso = rawCR;
+  } else {
+    // Structured anatomical fallback if jawline contour points missing
+    leftGonionIso = {
+      x: leftSideCenterIso.x + downVecIso.x * (thirdUnitIso * 0.55) - acrossVecIso.x * (cheekWidthIso * 0.04),
+      y: leftSideCenterIso.y + downVecIso.y * (thirdUnitIso * 0.55) - acrossVecIso.y * (cheekWidthIso * 0.04),
+    };
+    rightGonionIso = {
+      x: rightSideCenterIso.x + downVecIso.x * (thirdUnitIso * 0.55) + acrossVecIso.x * (cheekWidthIso * 0.04),
+      y: rightSideCenterIso.y + downVecIso.y * (thirdUnitIso * 0.55) + acrossVecIso.y * (cheekWidthIso * 0.04),
+    };
+    chinLeftIso = {
+      x: chinIso.x - acrossVecIso.x * (thirdUnitIso * 0.28),
+      y: chinIso.y - acrossVecIso.y * (thirdUnitIso * 0.28),
+    };
+    chinRightIso = {
+      x: chinIso.x + acrossVecIso.x * (thirdUnitIso * 0.28),
+      y: chinIso.y + acrossVecIso.y * (thirdUnitIso * 0.28),
+    };
+  }
+
+  const leftGonion = fromIso(leftGonionIso);
+  const rightGonion = fromIso(rightGonionIso);
+  const chinLeft = fromIso(chinLeftIso);
+  const chinRight = fromIso(chinRightIso);
 
   const jawPolygon: Point2D[] = [
     leftCheek,
