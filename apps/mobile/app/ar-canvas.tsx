@@ -28,7 +28,10 @@ import {
   analyzeCapturedPaperPhoto,
   FullPaperAnalysisTelemetry,
   runDeskSelfTest,
+  formatPaperDebugHistoryText,
+  getLastPaperDebugFrames,
 } from '../src/services/paperFrameAnalyzer';
+import { copyPlainText } from '../src/utils/copyText';
 import {
   buildLandmarkOutlineLayers,
   extractEdgeLayers,
@@ -49,8 +52,13 @@ export default function ARCanvasScreen() {
     }, [])
   );
 
-  const screenWidth = Dimensions.get('window').width;
-  const screenHeight = Dimensions.get('window').height;
+  const initialWindow = Dimensions.get('window');
+  const [viewSize, setViewSize] = useState({
+    width: initialWindow.width,
+    height: initialWindow.height,
+  });
+  const screenWidth = viewSize.width;
+  const screenHeight = viewSize.height;
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
 
@@ -81,6 +89,7 @@ export default function ARCanvasScreen() {
   const [afLocked, setAfLocked] = useState(true); // AF locked after calibration
   const [showPaperDebug, setShowPaperDebug] = useState(false);
   const [paperTelemetry, setPaperTelemetry] = useState<FullPaperAnalysisTelemetry | null>(null);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
 
   const trackingFilterRef = useRef(
     new PaperTrackingFilter({ maxLostFrames: 3, minConfidence: 0.72 })
@@ -150,7 +159,8 @@ export default function ARCanvasScreen() {
       const analysis = await analyzeCapturedPaperPhoto(
         photo,
         { width: screenWidth, height: screenHeight },
-        snapMs
+        snapMs,
+        'ar-canvas'
       );
       setPaperTelemetry(analysis);
 
@@ -216,6 +226,15 @@ export default function ARCanvasScreen() {
   const handleRunDeskSelfTest = async (kind: 'dark_desk' | 'light_desk') => {
     const res = await runDeskSelfTest(kind, { width: screenWidth, height: screenHeight });
     setPaperTelemetry(res);
+  };
+
+  const handleCopyDebugHistory = async () => {
+    const count = getLastPaperDebugFrames().length;
+    const res = await copyPlainText(formatPaperDebugHistoryText());
+    setCopyToast(
+      res === 'failed' ? 'Clipboard failed' : `✓ Copied ${count} debug frame(s)`
+    );
+    setTimeout(() => setCopyToast(null), 2500);
   };
 
   // Determine active layers to render based on current mode & detail
@@ -331,7 +350,15 @@ export default function ARCanvasScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.cameraViewfinder, { width: screenWidth, height: screenHeight }]}>
+      <View
+        style={styles.cameraViewfinder}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          if (width > 0 && height > 0 && (Math.abs(width - screenWidth) > 1 || Math.abs(height - screenHeight) > 1)) {
+            setViewSize({ width, height });
+          }
+        }}
+      >
         {isFocused && permission?.granted ? (
           <CameraView
             ref={cameraRef}
@@ -495,6 +522,12 @@ export default function ARCanvasScreen() {
         {saveError && (
           <View style={[styles.saveToast, { backgroundColor: '#C62828' }]}>
             <Text style={styles.saveToastText}>⚠️ {saveError}</Text>
+          </View>
+        )}
+
+        {copyToast && (
+          <View style={[styles.saveToast, { backgroundColor: '#15803D' }]}>
+            <Text style={styles.saveToastText}>{copyToast}</Text>
           </View>
         )}
 
@@ -704,6 +737,13 @@ export default function ARCanvasScreen() {
 
               <TouchableOpacity
                 style={styles.driftTestBtn}
+                onPress={handleCopyDebugHistory}
+              >
+                <Text style={styles.driftTestText}>📋 Copy debug</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.driftTestBtn}
                 onPress={handleTriggerSimulatedDrift}
               >
                 <Text style={styles.driftTestText}>{isDrifting ? 'Clear' : 'Drift'}</Text>
@@ -718,7 +758,7 @@ export default function ARCanvasScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000' },
-  cameraViewfinder: { position: 'relative', backgroundColor: '#1E1E22' },
+  cameraViewfinder: { flex: 1, position: 'relative', backgroundColor: '#1E1E22' },
   deskStream: {
     ...StyleSheet.absoluteFill,
     backgroundColor: '#202026',

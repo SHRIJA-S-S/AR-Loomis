@@ -197,6 +197,8 @@ async function runVerification() {
     await delay(350);
     await clickByText('Test Dark Desk');
     await delay(450);
+    await clickByText('Copy debug');
+    await delay(250);
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '18b_ar_canvas_debug.png') });
     await clickByText('🐞');
     await delay(300);
@@ -217,11 +219,33 @@ async function runVerification() {
     await delay(700);
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '20_gallery_with_drawing.png') });
 
-    // 10. Settings Screen & Delete All My Data
-    console.log('[Verification] 10. Settings Screen');
+    // 10. Settings -> Diagnostics & Delete All My Data
+    console.log('[Verification] 10. Settings Screen & Diagnostics');
     await page.goto(`${BASE_URL}/settings`, { waitUntil: 'networkidle0' });
     await delay(600);
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '21_settings.png') });
+
+    await clickByText('🔧 Diagnostics');
+    await assertRoute('/diagnostics');
+    await delay(400);
+    await clickByText('▶ Run self-test');
+    await delay(2500);
+    await clickByText('Auto-detect works');
+    await delay(300);
+    await clickByText('📋 Copy report');
+    await delay(400);
+    const diagText = await page.evaluate(() => {
+      const pre = Array.from(document.querySelectorAll('*')).find(
+        (el) => el.innerText && el.innerText.includes('FORMA DIAGNOSTICS REPORT')
+      );
+      return pre ? pre.innerText : '';
+    });
+    console.log('[Diagnostics Screen Report]\n' + diagText.slice(0, 1800));
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '25_settings_diagnostics.png') });
+
+    await clickByText('← Back');
+    await assertRoute('/settings');
+    await delay(400);
 
     await clickByText('Delete All My Data');
     await delay(600);

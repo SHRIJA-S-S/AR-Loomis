@@ -1,7 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import Svg, { Polygon, Circle, Text as SvgText } from 'react-native-svg';
-import { FullPaperAnalysisTelemetry } from '../services/paperFrameAnalyzer';
+import {
+  FullPaperAnalysisTelemetry,
+  formatPaperDebugHistoryText,
+  getLastPaperDebugFrames,
+} from '../services/paperFrameAnalyzer';
+import { copyPlainText } from '../utils/copyText';
 
 interface PaperDebugOverlayProps {
   visible: boolean;
@@ -20,7 +25,18 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
   trackerState,
   onRunDeskTest,
 }) => {
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
   if (!visible) return null;
+
+  const handleCopyDebug = async () => {
+    const count = getLastPaperDebugFrames().length;
+    const text = formatPaperDebugHistoryText();
+    const res = await copyPlainText(text);
+    setCopyStatus(
+      res === 'failed' ? 'Copy failed' : `Copied ${count} frame(s)`
+    );
+    setTimeout(() => setCopyStatus(null), 2500);
+  };
 
   const corners = telemetry?.previewCorners;
   const polyPoints = corners
@@ -96,16 +112,26 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
           <Text style={styles.line}>Waiting for first camera frame...</Text>
         )}
 
-        {onRunDeskTest && (
-          <View style={styles.btnRow}>
-            <TouchableOpacity style={styles.testBtn} onPress={() => onRunDeskTest('dark_desk')}>
-              <Text style={styles.testBtnText}>Test Dark Desk</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.testBtn} onPress={() => onRunDeskTest('light_desk')}>
-              <Text style={styles.testBtnText}>Test Light Desk</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+        <View style={styles.btnRow}>
+          {onRunDeskTest && (
+            <>
+              <TouchableOpacity style={styles.testBtn} onPress={() => onRunDeskTest('dark_desk')}>
+                <Text style={styles.testBtnText}>Test Dark Desk</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.testBtn} onPress={() => onRunDeskTest('light_desk')}>
+                <Text style={styles.testBtnText}>Test Light Desk</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          <TouchableOpacity
+            style={[styles.testBtn, styles.copyBtn]}
+            onPress={handleCopyDebug}
+          >
+            <Text style={styles.testBtnText}>
+              {copyStatus || '📋 Copy debug'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -160,6 +186,11 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 6,
     alignItems: 'center',
+  },
+  copyBtn: {
+    backgroundColor: 'rgba(34, 197, 94, 0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 197, 94, 0.5)',
   },
   testBtnText: {
     color: '#FFF',

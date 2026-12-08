@@ -160,6 +160,33 @@ export function mapSnapshotPointToPreview(
 }
 
 /**
+ * Prevents EXIF double-rotation when ImageManipulator has already baked a 90/270 deg EXIF tag
+ * into the decoded pixel buffer (detected when raw sensor dimensions vs decoded dimensions swap orientation).
+ */
+export function resolveEffectiveExifOrientation(
+  rawSize: Size,
+  decodedSize: Size,
+  rawExifOrientation?: number
+): number | undefined {
+  if (!rawExifOrientation || rawExifOrientation < 1 || rawExifOrientation > 8) {
+    return undefined;
+  }
+  const swapsAxes = rawExifOrientation >= 5 && rawExifOrientation <= 8;
+  if (!swapsAxes) {
+    return rawExifOrientation;
+  }
+  if (rawSize.width > 0 && rawSize.height > 0 && decodedSize.width > 0 && decodedSize.height > 0) {
+    const rawLandscape = rawSize.width > rawSize.height;
+    const decodedLandscape = decodedSize.width > decodedSize.height;
+    // If orientation swapped between raw snapshot and decoded buffer, resize already baked EXIF rotation
+    if (rawLandscape !== decodedLandscape) {
+      return undefined;
+    }
+  }
+  return rawExifOrientation;
+}
+
+/**
  * Maps a detected 4-corner paper quad from snapshot coordinates to live CameraView preview coordinates,
  * and re-orders the corners cleanly into [TL, TR, BR, BL] in preview space.
  */

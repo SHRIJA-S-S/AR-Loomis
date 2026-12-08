@@ -25,8 +25,11 @@ import {
   analyzeCapturedPaperPhoto,
   FullPaperAnalysisTelemetry,
   runDeskSelfTest,
+  formatPaperDebugHistoryText,
+  getLastPaperDebugFrames,
 } from '../src/services/paperFrameAnalyzer';
 import { PaperDebugOverlay } from '../src/components/PaperDebugOverlay';
+import { copyPlainText } from '../src/utils/copyText';
 
 export default function CalibrateScreen() {
   const router = useRouter();
@@ -38,13 +41,16 @@ export default function CalibrateScreen() {
     }, [])
   );
 
-  const screenWidth = Dimensions.get('window').width;
-  const screenHeight = Dimensions.get('window').height;
+  const initialWindow = Dimensions.get('window');
+  const [viewSize, setViewSize] = useState({
+    width: initialWindow.width,
+    height: initialWindow.height,
+  });
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
 
-  const viewWidth = screenWidth;
-  const viewHeight = screenHeight - 140;
+  const viewWidth = viewSize.width;
+  const viewHeight = viewSize.height;
 
   const [corners, setCorners] = useState<PaperCornerTuple>([
     ...appState.calibratedCorners,
@@ -101,7 +107,8 @@ export default function CalibrateScreen() {
         const analysis = await analyzeCapturedPaperPhoto(
           photo,
           { width: viewWidth, height: viewHeight },
-          snapMs
+          snapMs,
+          'calibrate'
         );
         setPaperTelemetry(analysis);
 
@@ -273,6 +280,16 @@ export default function CalibrateScreen() {
     updateSession({ liveCorners: shifted, isDrifting: drift.isDrifting });
   };
 
+  const handleCopyDebugHistory = async () => {
+    const count = getLastPaperDebugFrames().length;
+    const res = await copyPlainText(formatPaperDebugHistoryText());
+    setDriftFeedback(
+      res === 'failed'
+        ? 'Could not access clipboard'
+        : `Copied ${count} debug frame(s) to clipboard.`
+    );
+  };
+
   const handleConfirmCalibration = () => {
     const H = computeHomography(A4_REFERENCE_CORNERS, corners);
     if (!H) {
@@ -303,9 +320,15 @@ export default function CalibrateScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Live Camera Viewfinder + Interactive Drag Responder */}
+      {/* Full-screen Live Camera Viewfinder matching AR Canvas 1:1 + Interactive Drag Responder */}
       <View
-        style={[styles.cameraView, { width: viewWidth, height: viewHeight }]}
+        style={styles.cameraView}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          if (width > 0 && height > 0 && (Math.abs(width - viewWidth) > 1 || Math.abs(height - viewHeight) > 1)) {
+            setViewSize({ width, height });
+          }
+        }}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderGrant={handleResponderGrant}
@@ -501,39 +524,38 @@ export default function CalibrateScreen() {
           {driftFeedback && <Text style={styles.driftFeedbackText}>{driftFeedback}</Text>}
         </View>
 
-        {/* Corner alignment helpers */}
-        <View style={styles.manualActionsBar}>
-          <TouchableOpacity
-            style={[styles.manualModeBtn, isManualTapMode && styles.manualModeBtnActive]}
-            onPress={() => {
-              setIsManualTapMode(!isManualTapMode);
-              setManualTapIndex(0);
-            }}
-          >
-            <Text style={styles.manualModeBtnText}>
-              {isManualTapMode ? 'Cancel 4-Tap' : 'Manual 4-Tap'}
-            </Text>
-          </TouchableOpacity>
+        {/* Floating Corner Alignment Controls & Confirm Bar (keeps CameraView full-screen 1:1 with AR Canvas) */}
+        <View style={styles.bottomDock} pointerEvents="box-none">
+          <View style={styles.manualActionsBar}>
+            <TouchableOpacity
+              style={[styles.manualModeBtn, isManualTapMode && styles.manualModeBtnActive]}
+              onPress={() => {
+                setIsManualTapMode(!isManualTapMode);
+                setManualTapIndex(0);
+              }}
+            >
+              <Text style={styles.manualModeBtnText}>
+                {isManualTapMode ? 'Cancel 4-Tap' : 'Manual 4-Tap'}
+              </Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity style={styles.resetBtn} onPress={handleResetToAuto}>
-            <Text style={styles.resetBtnText}>Reset A4</Text>
-          </TouchableOpacity>
+            <TouchableOpacity style={styles.resetBtn} onPress={handleResetToAuto}>
+              <Text style={styles.resetBtnText}>Reset A4</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity style={styles.testShiftBtn} onPress={handleSimulateSmallShift}>
-            <Text style={styles.testShiftText}>Shift &lt;5%</Text>
-          </TouchableOpacity>
+            <TouchableOpacity style={styles.testShiftBtn} onPress={handleCopyDebugHistory}>
+              <Text style={styles.testShiftText}>Copy debug</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity style={styles.testShiftBtn} onPress={handleSimulateLargeShift}>
-            <Text style={styles.testShiftText}>Shift &gt;5%</Text>
+            <TouchableOpacity style={styles.testShiftBtn} onPress={handleSimulateLargeShift}>
+              <Text style={styles.testShiftText}>Shift &gt;5%</Text>
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity style={styles.confirmBtn} onPress={handleConfirmCalibration}>
+            <Text style={styles.confirmBtnText}>Lock Calibration & Launch AR Canvas →</Text>
           </TouchableOpacity>
         </View>
-      </View>
-
-      {/* Bottom Bar */}
-      <View style={styles.bottomBar}>
-        <TouchableOpacity style={styles.confirmBtn} onPress={handleConfirmCalibration}>
-          <Text style={styles.confirmBtnText}>Lock Calibration & Launch AR Canvas →</Text>
-        </TouchableOpacity>
       </View>
     </View>
   );
@@ -541,7 +563,7 @@ export default function CalibrateScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#1E1E22' },
-  cameraView: { position: 'relative', backgroundColor: '#2A2A30', overflow: 'hidden' },
+  cameraView: { flex: 1, position: 'relative', backgroundColor: '#2A2A30', overflow: 'hidden' },
   deskBackdrop: {
     ...StyleSheet.absoluteFill,
     backgroundColor: '#25252B',
@@ -624,7 +646,7 @@ const styles = StyleSheet.create({
   guidePillText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   bannerContainer: {
     position: 'absolute',
-    bottom: 58,
+    bottom: 122,
     left: 16,
     right: 16,
     backgroundColor: 'rgba(20, 20, 22, 0.86)',
@@ -641,13 +663,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 4,
   },
-  manualActionsBar: {
+  bottomDock: {
     position: 'absolute',
-    bottom: 12,
-    left: 16,
-    right: 16,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(18, 18, 22, 0.84)',
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 18,
+    gap: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  manualActionsBar: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
   },
   manualModeBtn: {
     flex: 2,

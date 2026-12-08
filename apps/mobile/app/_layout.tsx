@@ -31,6 +31,7 @@ export default function RootLayout() {
         <Stack.Screen name="ar-canvas" />
         <Stack.Screen name="gallery" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="diagnostics" />
         <Stack.Screen name="debug" />
       </Stack>
     </SafeAreaProvider>

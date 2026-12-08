@@ -3,6 +3,7 @@ import {
   decodeJpegBase64,
   PixelPaperDetector,
   mapSnapshotCornersToPreview,
+  resolveEffectiveExifOrientation,
   PaperCornerTuple,
   PaperFailureReason,
   Size,
@@ -44,7 +45,78 @@ export interface FullPaperAnalysisTelemetry {
   };
 }
 
+export interface PaperDebugHistoryEntry {
+  index: number;
+  ts: string;
+  screen: string;
+  detected: boolean;
+  confidence: number;
+  aspectRatio: number;
+  orientation: 'portrait' | 'landscape' | 'none';
+  rawSize: Size;
+  previewSize: Size;
+  rotDeg: 0 | 90 | 180 | 270;
+  corners: PaperCornerTuple | null;
+  failureReason: PaperFailureReason;
+  failureMessage: string;
+  totalMs: number;
+}
+
+const MAX_DEBUG_HISTORY = 20;
 const sharedDetector = new PixelPaperDetector();
+const debugHistory: PaperDebugHistoryEntry[] = [];
+let debugFrameSeq = 0;
+
+function pushDebugHistory(
+  screen: string,
+  res: FullPaperAnalysisTelemetry
+): void {
+  const entry: PaperDebugHistoryEntry = {
+    index: ++debugFrameSeq,
+    ts: new Date().toISOString().slice(11, 23),
+    screen,
+    detected: res.detected,
+    confidence: res.confidence,
+    aspectRatio: res.aspectRatio,
+    orientation: res.orientation,
+    rawSize: res.rawSnapshotSize,
+    previewSize: res.previewSize,
+    rotDeg: res.appliedRotationDeg,
+    corners: res.previewCorners,
+    failureReason: res.failureReason,
+    failureMessage: res.failureMessage,
+    totalMs: res.stagesMs.totalMs,
+  };
+  debugHistory.push(entry);
+  if (debugHistory.length > MAX_DEBUG_HISTORY) {
+    debugHistory.shift();
+  }
+}
+
+export function getLastPaperDebugFrames(): PaperDebugHistoryEntry[] {
+  return [...debugHistory];
+}
+
+export function formatPaperDebugHistoryText(): string {
+  if (debugHistory.length === 0) {
+    return 'Forma Paper Debug (last 20 frames): 0 frames recorded yet.';
+  }
+  const fmtQuad = (q: PaperCornerTuple | null): string => {
+    if (!q) return 'none';
+    return q
+      .map((p, i) => `${['TL', 'TR', 'BR', 'BL'][i]}(${p.x.toFixed(2)},${p.y.toFixed(2)})`)
+      .join(' ');
+  };
+  const lines = [
+    `Forma Paper Debug (last ${debugHistory.length} frames, no PII/photos):`,
+  ];
+  for (const f of debugHistory) {
+    lines.push(
+      `#${f.index} ${f.ts} [${f.screen}] det=${f.detected} conf=${Math.round(f.confidence * 100)}% ${f.orientation} r=${f.aspectRatio.toFixed(2)} raw=${f.rawSize.width}x${f.rawSize.height}(rot${f.rotDeg}) prev=${Math.round(f.previewSize.width)}x${Math.round(f.previewSize.height)} ${f.totalMs}ms reason=${f.failureReason}(${f.failureMessage}) quad=[${fmtQuad(f.corners)}]`
+    );
+  }
+  return lines.join('\n');
+}
 
 /**
  * Downscales captured photo, decodes RGBA buffer, runs PixelPaperDetector,
@@ -53,7 +125,8 @@ const sharedDetector = new PixelPaperDetector();
 export async function analyzeCapturedPaperPhoto(
   photo: { uri?: string; base64?: string; width?: number; height?: number; exif?: any },
   previewSize: Size,
-  snapMs: number
+  snapMs: number,
+  screenSource = 'camera'
 ): Promise<FullPaperAnalysisTelemetry> {
   const tPipe0 = Date.now();
   let resizeMs = 0;
@@ -87,7 +160,7 @@ export async function analyzeCapturedPaperPhoto(
   }
 
   if (!base64) {
-    return {
+    const emptyTelemetry: FullPaperAnalysisTelemetry = {
       rawSnapshotSize: { width: rawW, height: rawH },
       effectiveSize: { width: rawW, height: rawH },
       appliedRotationDeg: 0,
@@ -113,6 +186,8 @@ export async function analyzeCapturedPaperPhoto(
         totalMs: snapMs + resizeMs,
       },
     };
+    pushDebugHistory(screenSource, emptyTelemetry);
+    return emptyTelemetry;
   }
 
   const tD0 = Date.now();
@@ -120,7 +195,13 @@ export async function analyzeCapturedPaperPhoto(
   decodeMs = Date.now() - tD0;
 
   const detResult = await sharedDetector.detect(decoded);
-  const exifOrient = typeof photo.exif?.Orientation === 'number' ? photo.exif.Orientation : undefined;
+  const rawExifOrient =
+    typeof photo.exif?.Orientation === 'number' ? photo.exif.Orientation : undefined;
+  const effectiveExifOrient = resolveEffectiveExifOrientation(
+    { width: rawW, height: rawH },
+    { width: decoded.width, height: decoded.height },
+    rawExifOrient
+  );
 
   let previewCorners: PaperCornerTuple | null = null;
   let appliedRotationDeg: 0 | 90 | 180 | 270 = 0;
@@ -132,7 +213,7 @@ export async function analyzeCapturedPaperPhoto(
     const mapped = mapSnapshotCornersToPreview(detResult.corners, {
       snapshotSize: { width: decoded.width, height: decoded.height },
       previewSize,
-      exifOrientation: exifOrient,
+      exifOrientation: effectiveExifOrient,
       autoRotateToMatchPreview: true,
       resizeMode: 'cover',
     });
@@ -153,7 +234,7 @@ export async function analyzeCapturedPaperPhoto(
       {
         snapshotSize: { width: decoded.width, height: decoded.height },
         previewSize,
-        exifOrientation: exifOrient,
+        exifOrientation: effectiveExifOrient,
         autoRotateToMatchPreview: true,
         resizeMode: 'cover',
       }
@@ -172,7 +253,7 @@ export async function analyzeCapturedPaperPhoto(
     totalMs: 0,
   };
 
-  return {
+  const resultTelemetry: FullPaperAnalysisTelemetry = {
     rawSnapshotSize: {
       width: rawW || decoded.width,
       height: rawH || decoded.height,
@@ -202,6 +283,8 @@ export async function analyzeCapturedPaperPhoto(
     },
     stats: detResult.stats,
   };
+  pushDebugHistory(screenSource, resultTelemetry);
+  return resultTelemetry;
 }
 
 /**
@@ -261,7 +344,7 @@ export async function runDeskSelfTest(
     totalMs: 0,
   };
 
-  return {
+  const selfTestTelemetry: FullPaperAnalysisTelemetry = {
     rawSnapshotSize: { width, height },
     effectiveSize: { width, height },
     appliedRotationDeg: 0,
@@ -288,4 +371,6 @@ export async function runDeskSelfTest(
     },
     stats: det.stats,
   };
+  pushDebugHistory(`self_${deskType}`, selfTestTelemetry);
+  return selfTestTelemetry;
 }

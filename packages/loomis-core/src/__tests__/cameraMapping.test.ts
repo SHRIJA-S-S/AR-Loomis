@@ -1,4 +1,8 @@
-import { mapSnapshotCornersToPreview, mapSnapshotPointToPreview } from '../cameraMapping';
+import {
+  mapSnapshotCornersToPreview,
+  mapSnapshotPointToPreview,
+  resolveEffectiveExifOrientation,
+} from '../cameraMapping';
 import { PaperCornerTuple } from '../types';
 
 describe('Snapshot-to-Preview Coordinate Mapping (Item 2)', () => {
@@ -68,5 +72,22 @@ describe('Snapshot-to-Preview Coordinate Mapping (Item 2)', () => {
     );
     expect(res.point.x).toBeCloseTo(0.8, 4);
     expect(res.point.y).toBeCloseTo(0.3, 4);
+  });
+
+  test('prevents EXIF double-rotation when ImageManipulator already baked Orientation=6 into upright pixels', () => {
+    const effective = resolveEffectiveExifOrientation(
+      { width: 4000, height: 3000 },
+      { width: 280, height: 373 },
+      6
+    );
+    expect(effective).toBeUndefined();
+
+    // When pixels match raw landscape orientation, EXIF tag 6 should remain active
+    const unbaked = resolveEffectiveExifOrientation(
+      { width: 4000, height: 3000 },
+      { width: 360, height: 270 },
+      6
+    );
+    expect(unbaked).toBe(6);
   });
 });

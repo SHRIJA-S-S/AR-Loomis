@@ -59,6 +59,23 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      {/* Device Diagnostics & Self-Test */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardIcon}>🔧</Text>
+          <Text style={styles.cardHeading}>Diagnostics & Self-Test</Text>
+        </View>
+        <Text style={styles.cardBody}>
+          Run offline MediaPipe, camera speed, paper detector, SQLite, and file-storage checks on your phone and copy a plain-text report without personal data.
+        </Text>
+        <TouchableOpacity
+          style={styles.diagBtn}
+          onPress={() => router.push('/diagnostics')}
+        >
+          <Text style={styles.diagBtnText}>🔧 Diagnostics</Text>
+        </TouchableOpacity>
+      </View>
+
       {/* Danger Zone: Delete All My Data */}
       <View style={[styles.card, styles.dangerCard]}>
         <Text style={styles.dangerHeading}>Danger Zone</Text>
@@ -196,6 +213,19 @@ const styles = StyleSheet.create({
   dangerCard: {
     borderColor: '#FFCDD2',
     backgroundColor: '#FFF8F8',
+  },
+  diagBtn: {
+    marginTop: 12,
+    height: 44,
+    backgroundColor: COLORS.text,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  diagBtnText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
   dangerHeading: {
     fontSize: 16,

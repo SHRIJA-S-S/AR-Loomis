@@ -161,7 +161,7 @@ export async function getDrawings(): Promise<SavedDrawing[]> {
       const rows = await sqliteDb.getAllAsync(
         'SELECT * FROM drawings ORDER BY createdAt DESC;'
       );
-      if (rows && rows.length > 0) {
+      if (Array.isArray(rows)) {
         return rows as SavedDrawing[];
       }
     } catch (err) {
@@ -261,5 +261,98 @@ export async function setConsentGiven(): Promise<void> {
     await AsyncStorage.setItem(CONSENT_KEY, 'true');
   } catch (e) {
     console.error('Failed to set consent:', e);
+  }
+}
+
+export async function runSqliteSelfTest(): Promise<{
+  ok: boolean;
+  detail: string;
+  ms: number;
+}> {
+  const t0 = Date.now();
+  const testId = '__diag_self_test__';
+  try {
+    if (!sqliteDb && Platform.OS !== 'web') {
+      await initDatabase();
+    }
+    if (sqliteDb) {
+      await sqliteDb.runAsync(
+        `INSERT OR REPLACE INTO drawings (id, title, mode, createdAt, imagePath, thumbnail, stepIndex, detailLevel, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [testId, 'DiagTest', 'loomis', new Date().toISOString(), '', '', 0, 0.5, 'diag']
+      );
+      const rows = await sqliteDb.getAllAsync(
+        'SELECT id, title FROM drawings WHERE id = ?;',
+        [testId]
+      );
+      await sqliteDb.runAsync('DELETE FROM drawings WHERE id = ?;', [testId]);
+      const matched = Array.isArray(rows) && rows.length === 1 && rows[0]?.title === 'DiagTest';
+      return {
+        ok: matched,
+        detail: matched ? 'PASS (expo-sqlite rw+del)' : 'FAIL (row mismatch)',
+        ms: Date.now() - t0,
+      };
+    }
+
+    // Web / AsyncStorage fallback check
+    const key = '@forma_diag_sqlite_probe';
+    await AsyncStorage.setItem(key, testId);
+    const val = await AsyncStorage.getItem(key);
+    await AsyncStorage.removeItem(key);
+    return {
+      ok: val === testId,
+      detail: val === testId ? 'PASS (web AsyncStorage fallback)' : 'FAIL (readback mismatch)',
+      ms: Date.now() - t0,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      detail: `FAIL (${err?.message || 'sqlite error'})`,
+      ms: Date.now() - t0,
+    };
+  }
+}
+
+export async function runFileStorageSelfTest(): Promise<{
+  ok: boolean;
+  detail: string;
+  ms: number;
+}> {
+  const t0 = Date.now();
+  const marker = `forma-diag-${Date.now()}`;
+  try {
+    if (Platform.OS === 'web') {
+      const key = '@forma_diag_file_probe';
+      await AsyncStorage.setItem(key, marker);
+      const read = await AsyncStorage.getItem(key);
+      await AsyncStorage.removeItem(key);
+      return {
+        ok: read === marker,
+        detail: read === marker ? 'PASS (web storage)' : 'FAIL (web mismatch)',
+        ms: Date.now() - t0,
+      };
+    }
+    const dir = getDrawingsDirectory();
+    if (!dir) {
+      return { ok: false, detail: 'FAIL (no app storage dir)', ms: Date.now() - t0 };
+    }
+    await ensureDrawingsDirExists();
+    const probe = new File(dir, '__diag_probe.txt');
+    probe.write(marker);
+    const read = await probe.text();
+    if (probe.exists) {
+      probe.delete();
+    }
+    return {
+      ok: read === marker,
+      detail: read === marker ? 'PASS (File rw+del)' : 'FAIL (content mismatch)',
+      ms: Date.now() - t0,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      detail: `FAIL (${err?.message || 'file error'})`,
+      ms: Date.now() - t0,
+    };
   }
 }

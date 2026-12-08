@@ -22,6 +22,8 @@ type NativeInvoker = (base64Jpeg: string) => Promise<MediaPipeInferenceOutput>;
 
 let bridgeStatus: BridgeStatus = 'idle';
 let bridgeError: string | null = null;
+let bridgeLoadStartMs: number | null = null;
+let bridgeLoadTimeMs: number | null = null;
 let nativeInvoker: NativeInvoker | null = null;
 let nativeReadyPromise: Promise<boolean> | null = null;
 let nativeReadyResolver: ((ready: boolean) => void) | null = null;
@@ -30,8 +32,12 @@ let nativeReadyResolver: ((ready: boolean) => void) | null = null;
 let webLandmarkerPromise: Promise<any> | null = null;
 let cachedBundlePromise: Promise<MediaPipeBundleAssets> | null = null;
 
-export function getMediaPipeBridgeStatus(): { status: BridgeStatus; error: string | null } {
-  return { status: bridgeStatus, error: bridgeError };
+export function getMediaPipeBridgeStatus(): {
+  status: BridgeStatus;
+  error: string | null;
+  loadTimeMs: number | null;
+} {
+  return { status: bridgeStatus, error: bridgeError, loadTimeMs: bridgeLoadTimeMs };
 }
 
 export function registerNativeMediaPipeInvoker(invoker: NativeInvoker | null): void {
@@ -39,6 +45,11 @@ export function registerNativeMediaPipeInvoker(invoker: NativeInvoker | null): v
 }
 
 export function setNativeMediaPipeStatus(status: BridgeStatus, error?: string | null): void {
+  if (status === 'initializing') {
+    bridgeLoadStartMs = Date.now();
+  } else if (status === 'ready' && bridgeLoadStartMs !== null) {
+    bridgeLoadTimeMs = Date.now() - bridgeLoadStartMs;
+  }
   bridgeStatus = status;
   bridgeError = error || null;
   if (nativeReadyResolver && (status === 'ready' || status === 'failed')) {
@@ -124,6 +135,7 @@ function base64ToUint8(b64: string): Uint8Array {
 async function initWebLandmarker(): Promise<any> {
   if (webLandmarkerPromise) return webLandmarkerPromise;
   bridgeStatus = 'initializing';
+  const t0 = Date.now();
 
   webLandmarkerPromise = (async () => {
     const assets = await loadLocalMediaPipeAssets();
@@ -131,11 +143,17 @@ async function initWebLandmarker(): Promise<any> {
     // Evaluate bundled IIFE scripts in browser global scope without external requests
     const g: any = typeof window !== 'undefined' ? window : globalThis;
     if (!g.Vision) {
-      const execBundle = new Function(assets.visionBundleJs);
+      const execBundle = new Function(
+        assets.visionBundleJs +
+          '; if (typeof Vision !== "undefined") { window.Vision = Vision; }'
+      );
       execBundle.call(g);
     }
     if (!g.ModuleFactory) {
-      const execLoader = new Function(assets.wasmLoaderJs);
+      const execLoader = new Function(
+        assets.wasmLoaderJs +
+          '; if (typeof ModuleFactory !== "undefined") { window.ModuleFactory = ModuleFactory; }'
+      );
       execLoader.call(g);
     }
 
@@ -161,6 +179,7 @@ async function initWebLandmarker(): Promise<any> {
       }
     );
 
+    bridgeLoadTimeMs = Date.now() - t0;
     bridgeStatus = 'ready';
     bridgeError = null;
     return landmarker;
