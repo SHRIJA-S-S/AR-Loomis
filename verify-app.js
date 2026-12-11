@@ -203,9 +203,39 @@ async function runVerification() {
     await clickByText('🐞');
     await delay(300);
 
+    // Phase A: Alignment Test Pattern & Follow paper / Lock transition
+    await clickByText('📐');
+    await delay(350);
+    await clickByText('Follow paper');
+    await delay(250);
+    await clickByText('Lock');
+    await delay(250);
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '18c_ar_canvas_alignment.png') });
+    await clickByText('📐');
+    await delay(250);
+
     await clickByText('💾 Save Drawing');
     await delay(500);
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '19_ar_canvas_saved.png') });
+
+    // Phase C: Any Subject recovery & 4 steps verification
+    console.log('[Verification] 7b. Any Subject Flow');
+    await page.goto(`${BASE_URL}/capture`, { waitUntil: 'networkidle0' });
+    await delay(500);
+    await clickByText('No Face');
+    await delay(400);
+    await clickByText('Switch to Any subject instead');
+    await delay(400);
+    await clickByText('Next: Select Mode →');
+    await assertRoute('/mode');
+    await delay(500);
+    await clickByText('2. Shapes');
+    await delay(250);
+    await clickByText('3. Outline');
+    await delay(250);
+    await clickByText('4. 3-Tone');
+    await delay(350);
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '26_any_subject_mode.png') });
 
     // 8. Debug Inspector Screen (Dev-only)
     console.log('[Verification] 8. Debug Inspector Screen');

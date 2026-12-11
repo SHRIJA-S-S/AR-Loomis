@@ -1,6 +1,6 @@
 node_modules/
 .expo/
-dist/
+
 temp-profile/
 edge-profile/
 .eval_edge_profile*

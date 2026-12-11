@@ -17,7 +17,8 @@ import { getMediaPipeBridgeStatus } from '../src/services/mediapipeBridge';
 import {
   computeCornerDrift,
   computeHomography,
-  A4_REFERENCE_CORNERS,
+  getPaperDimensionsMm,
+  getPaperReferenceCornersMm,
   PixelPaperDetector,
   Point2D,
 } from '@forma/loomis-core';
@@ -69,13 +70,14 @@ export default function DebugScreen() {
     };
   };
 
-  // Compute warped 4x4 paper test grid via homography matrix H
+  // Compute warped 4x4 paper test grid via paper-mm homography matrix H
+  const { widthMm, heightMm } = getPaperDimensionsMm(appState.paperOrientation);
   const warpedGridLines: { x1: number; y1: number; x2: number; y2: number }[] = [];
   if (homography && showHomographyGrid) {
     const steps = [0, 0.25, 0.5, 0.75, 1.0];
     for (const u of steps) {
-      const a = homography.transformPoint({ x: u, y: 0 });
-      const b = homography.transformPoint({ x: u, y: 1.4142 });
+      const a = homography.transformPoint({ x: u * widthMm, y: 0 });
+      const b = homography.transformPoint({ x: u * widthMm, y: heightMm });
       warpedGridLines.push({
         x1: a.x * viewW,
         y1: a.y * viewH,
@@ -84,8 +86,8 @@ export default function DebugScreen() {
       });
     }
     for (const v of steps) {
-      const a = homography.transformPoint({ x: 0, y: v * 1.4142 });
-      const b = homography.transformPoint({ x: 1, y: v * 1.4142 });
+      const a = homography.transformPoint({ x: 0, y: v * heightMm });
+      const b = homography.transformPoint({ x: widthMm, y: v * heightMm });
       warpedGridLines.push({
         x1: a.x * viewW,
         y1: a.y * viewH,
@@ -120,9 +122,11 @@ export default function DebugScreen() {
     const dt = Date.now() - t0;
 
     if (res.detected && res.corners) {
-      const H = computeHomography(A4_REFERENCE_CORNERS, res.corners);
+      const pOrient = res.orientation === 'landscape' ? 'landscape' : 'portrait';
+      const H = computeHomography(getPaperReferenceCornersMm(pOrient), res.corners);
       updateSession({
         liveCorners: res.corners,
+        paperOrientation: pOrient,
         homography: H,
         lastPaperConfidence: res.confidence,
         lastPaperAspectRatio: res.aspectRatio,

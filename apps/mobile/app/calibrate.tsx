@@ -18,8 +18,11 @@ import { appState, updateSession } from '../src/services/store';
 import {
   computeHomography,
   computeCornerDrift,
-  A4_REFERENCE_CORNERS,
+  computeReprojectionErrorPx,
+  getPaperReferenceCornersMm,
+  distance,
   PaperCornerTuple,
+  PaperOrientation,
 } from '@forma/loomis-core';
 import {
   analyzeCapturedPaperPhoto,
@@ -291,17 +294,37 @@ export default function CalibrateScreen() {
   };
 
   const handleConfirmCalibration = () => {
-    const H = computeHomography(A4_REFERENCE_CORNERS, corners);
+    const pxCorners = corners.map((c) => ({
+      x: c.x * viewWidth,
+      y: c.y * viewHeight,
+    })) as PaperCornerTuple;
+    const avgPxW = (distance(pxCorners[0], pxCorners[1]) + distance(pxCorners[3], pxCorners[2])) / 2;
+    const avgPxH = (distance(pxCorners[0], pxCorners[3]) + distance(pxCorners[1], pxCorners[2])) / 2;
+    const detectedOrientation: PaperOrientation =
+      paperTelemetry?.detected && (paperTelemetry.orientation === 'portrait' || paperTelemetry.orientation === 'landscape')
+        ? paperTelemetry.orientation
+        : avgPxW > avgPxH * 1.05
+        ? 'landscape'
+        : 'portrait';
+
+    const srcMm = getPaperReferenceCornersMm(detectedOrientation);
+    const H = computeHomography(srcMm, corners);
     if (!H) {
       setDriftFeedback('Invalid quadrilateral (collinear corners). Please separate corner handles.');
       return;
     }
 
+    const hPx = computeHomography(srcMm, pxCorners);
+    const reproj = hPx ? computeReprojectionErrorPx(srcMm, pxCorners, hPx) : null;
+
     updateSession({
       calibratedCorners: corners.map((c) => ({ ...c })) as PaperCornerTuple,
       liveCorners: corners.map((c) => ({ ...c })) as PaperCornerTuple,
+      paperOrientation: detectedOrientation,
       homography: H,
+      reprojectionErrorMaxPx: reproj ? reproj.maxPx : 0,
       isDrifting: false,
+      isLocked: true,
     });
 
     router.push('/ar-canvas');

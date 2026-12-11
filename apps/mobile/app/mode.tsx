@@ -7,6 +7,7 @@ import {
   ScrollView,
   Dimensions,
   Image,
+  GestureResponderEvent,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { COLORS } from '../src/theme/colors';
@@ -16,28 +17,46 @@ import {
   appState,
   updateSession,
   DrawingMode,
+  SubjectType,
+  rebuildAnySubjectStepsFromState,
   subscribe,
 } from '../src/services/store';
 import {
   buildLandmarkOutlineLayers,
   extractEdgeLayers,
+  buildAnySubjectSteps,
   StepLayer,
+  Step,
+  EraseBrushStroke,
 } from '@forma/loomis-core';
 
 export default function ModeScreen() {
   const router = useRouter();
+  const [subjectType, setSubjectType] = useState<SubjectType>(appState.subjectType);
   const [mode, setMode] = useState<DrawingMode>(appState.mode);
   const [currentStepIndex, setCurrentStepIndex] = useState(appState.currentStepIndex);
   const [edgeDetail, setEdgeDetail] = useState(appState.edgeDetail);
+  const [contrast, setContrast] = useState(appState.anySubjectContrast);
+  const [saliency, setSaliency] = useState(appState.anySubjectSaliency);
+  const [gridDivisions, setGridDivisions] = useState(appState.anySubjectGridSize);
+  const [eraseStrokes, setEraseStrokes] = useState<EraseBrushStroke[]>(appState.anySubjectEraseStrokes);
+  const [brushEraseActive, setBrushEraseActive] = useState(false);
+  const [anySubjectSteps, setAnySubjectSteps] = useState<Step[]>(appState.anySubjectSteps);
   const [edgeLayers, setEdgeLayers] = useState<StepLayer[]>([]);
   const [detectorUsed, setDetectorUsed] = useState(appState.detectorUsed);
   const [decodedImage, setDecodedImage] = useState(appState.decodedImage);
 
   useEffect(() => {
     const unsub = subscribe(() => {
+      setSubjectType(appState.subjectType);
       setMode(appState.mode);
       setCurrentStepIndex(appState.currentStepIndex);
       setEdgeDetail(appState.edgeDetail);
+      setContrast(appState.anySubjectContrast);
+      setSaliency(appState.anySubjectSaliency);
+      setGridDivisions(appState.anySubjectGridSize);
+      setEraseStrokes(appState.anySubjectEraseStrokes);
+      setAnySubjectSteps(appState.anySubjectSteps);
       setDetectorUsed(appState.detectorUsed);
       setDecodedImage(appState.decodedImage);
     });
@@ -47,6 +66,25 @@ export default function ModeScreen() {
   }, []);
 
   useEffect(() => {
+    if (subjectType === 'any' && decodedImage) {
+      const { steps } = buildAnySubjectSteps(decodedImage, {
+        detail: edgeDetail,
+        contrast,
+        centerSaliency: saliency,
+        eraseStrokes,
+        gridDivisions,
+        strokeColor:
+          appState.overlayColor === 'cyan'
+            ? '#00E5FF'
+            : appState.overlayColor === 'black'
+            ? '#222222'
+            : '#D96B43',
+      });
+      setAnySubjectSteps(steps);
+      updateSession({ anySubjectSteps: steps });
+      return;
+    }
+
     // Generate edge layers from actual photo pixels if available, or landmark outlines
     if (decodedImage) {
       const strokeColor =
@@ -64,7 +102,18 @@ export default function ModeScreen() {
       const layers = buildLandmarkOutlineLayers(appState.landmarks, edgeDetail);
       setEdgeLayers(layers);
     }
-  }, [edgeDetail, mode, decodedImage, appState.landmarks, appState.overlayColor]);
+  }, [
+    subjectType,
+    edgeDetail,
+    contrast,
+    saliency,
+    gridDivisions,
+    eraseStrokes,
+    mode,
+    decodedImage,
+    appState.landmarks,
+    appState.overlayColor,
+  ]);
 
   const handleModeChange = (newMode: DrawingMode) => {
     setMode(newMode);
@@ -89,6 +138,176 @@ export default function ModeScreen() {
       ? Math.max(0.75, Math.min(1.6, decodedImage.height / decodedImage.width))
       : 1.25;
   const canvasHeight = canvasWidth * imageAspect;
+
+  const addBrushErasePoint = (e: GestureResponderEvent) => {
+    if (!brushEraseActive) return;
+    const { locationX, locationY } = e.nativeEvent;
+    const nx = Math.max(0, Math.min(1, locationX / canvasWidth));
+    const ny = Math.max(0, Math.min(1, locationY / canvasHeight));
+    const next = [...eraseStrokes, { x: nx, y: ny, radius: 0.08 }];
+    setEraseStrokes(next);
+    updateSession({ anySubjectEraseStrokes: next });
+  };
+
+  if (subjectType === 'any') {
+    const safeIdx = Math.max(0, Math.min(3, currentStepIndex));
+    const activeAnyStep = anySubjectSteps[safeIdx];
+    return (
+      <ScrollView style={styles.container} contentContainerStyle={styles.content} scrollEnabled={!brushEraseActive}>
+        <View style={styles.topBar}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+            <Text style={styles.backBtnText}>← Back</Text>
+          </TouchableOpacity>
+          <Text style={styles.screenTitle}>Any Subject Guide</Text>
+          <TouchableOpacity style={styles.calibBtn} onPress={() => router.push('/calibrate')}>
+            <Text style={styles.calibBtnText}>AR Calib 📐</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 4 Any-Subject Step Pills */}
+        <View style={styles.modeSegment}>
+          {['1. Grid', '2. Shapes', '3. Outline', '4. 3-Tone'].map((lbl, idx) => (
+            <TouchableOpacity
+              key={lbl}
+              style={[styles.segmentBtn, safeIdx === idx && styles.segmentBtnActive]}
+              onPress={() => handleStepChange(idx)}
+            >
+              <Text style={[styles.segmentText, safeIdx === idx && styles.segmentTextActive]}>
+                {lbl}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Preview with Manual Brush Erase support */}
+        <View
+          style={[styles.previewBox, { width: canvasWidth, height: canvasHeight }]}
+          onStartShouldSetResponder={() => brushEraseActive}
+          onMoveShouldSetResponder={() => brushEraseActive}
+          onResponderGrant={addBrushErasePoint}
+          onResponderMove={addBrushErasePoint}
+        >
+          {appState.imageUri ? (
+            <Image
+              source={{ uri: appState.imageUri }}
+              style={[styles.photo, { width: canvasWidth, height: canvasHeight }]}
+              resizeMode="contain"
+            />
+          ) : (
+            <View style={[styles.blankCanvas, { width: canvasWidth, height: canvasHeight }]} />
+          )}
+          <SvgStepOverlay
+            step={activeAnyStep}
+            width={canvasWidth}
+            height={canvasHeight}
+            overlayColor={appState.overlayColor}
+            opacity={0.9}
+          />
+        </View>
+
+        {/* Controls Card: Detail, Contrast, Saliency Clutter Mask, Grid N, Brush Erase */}
+        <View style={styles.sliderCard}>
+          <View style={styles.sliderHeader}>
+            <Text style={styles.sliderLabel}>Edge Detail</Text>
+            <Text style={styles.sliderValue}>{Math.round(edgeDetail * 100)}%</Text>
+          </View>
+          <View style={styles.sliderBarContainer}>
+            {[
+              { lbl: 'Simple', val: 0.15 },
+              { lbl: 'Low', val: 0.35 },
+              { lbl: 'Med', val: 0.55 },
+              { lbl: 'Detailed', val: 0.9 },
+            ].map((it) => (
+              <TouchableOpacity
+                key={it.lbl}
+                style={[styles.sliderStep, Math.abs(edgeDetail - it.val) < 0.1 && styles.sliderStepActive]}
+                onPress={() => handleDetailChange(it.val)}
+              >
+                <Text style={styles.sliderStepText}>{it.lbl}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <View style={[styles.sliderHeader, { marginTop: 12 }]}>
+            <Text style={styles.sliderLabel}>Contrast & Clutter Mask</Text>
+            <Text style={styles.sliderValue}>{contrast.toFixed(2)}x • Sal {Math.round(saliency * 100)}%</Text>
+          </View>
+          <View style={styles.sliderBarContainer}>
+            {[0.8, 1.15, 1.5, 1.9].map((cVal) => (
+              <TouchableOpacity
+                key={cVal}
+                style={[styles.sliderStep, Math.abs(contrast - cVal) < 0.1 && styles.sliderStepActive]}
+                onPress={() => {
+                  setContrast(cVal);
+                  updateSession({ anySubjectContrast: cVal });
+                }}
+              >
+                <Text style={styles.sliderStepText}>{cVal}x</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <View style={[styles.sliderBarContainer, { marginTop: 8 }]}>
+            {[
+              { lbl: 'Bg: Keep', val: 0 },
+              { lbl: 'Bg: Clean', val: 0.65 },
+              { lbl: 'Bg: Strong', val: 0.95 },
+            ].map((sIt) => (
+              <TouchableOpacity
+                key={sIt.lbl}
+                style={[styles.sliderStep, Math.abs(saliency - sIt.val) < 0.15 && styles.sliderStepActive]}
+                onPress={() => {
+                  setSaliency(sIt.val);
+                  updateSession({ anySubjectSaliency: sIt.val });
+                }}
+              >
+                <Text style={styles.sliderStepText}>{sIt.lbl}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <View style={[styles.sliderBarContainer, { marginTop: 8 }]}>
+            {[3, 4, 6, 8].map((n) => (
+              <TouchableOpacity
+                key={n}
+                style={[styles.sliderStep, gridDivisions === n && styles.sliderStepActive]}
+                onPress={() => {
+                  setGridDivisions(n);
+                  updateSession({ anySubjectGridSize: n });
+                }}
+              >
+                <Text style={styles.sliderStepText}>{n}×{n}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <View style={[styles.sliderBarContainer, { marginTop: 8 }]}>
+            <TouchableOpacity
+              style={[styles.sliderStep, brushEraseActive && styles.sliderStepActive]}
+              onPress={() => setBrushEraseActive(!brushEraseActive)}
+            >
+              <Text style={styles.sliderStepText}>
+                {brushEraseActive ? '✏️ Brush ON (Drag)' : '✏️ Brush Erase'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.sliderStep}
+              onPress={() => {
+                setEraseStrokes([]);
+                updateSession({ anySubjectEraseStrokes: [] });
+              }}
+            >
+              <Text style={styles.sliderStepText}>Reset Brush ({eraseStrokes.length})</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <TouchableOpacity style={styles.proceedARBtn} onPress={() => router.push('/calibrate')}>
+          <Text style={styles.proceedARBtnText}>Proceed to A4 Calibration →</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>

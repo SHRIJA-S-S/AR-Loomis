@@ -1,14 +1,21 @@
 import * as ImageManipulator from 'expo-image-manipulator';
+import { PixelRatio } from 'react-native';
 import {
   decodeJpegBase64,
   PixelPaperDetector,
-  mapSnapshotCornersToPreview,
+  runCoordinatePipeline,
   resolveEffectiveExifOrientation,
+  computeHomography,
+  computeReprojectionErrorPx,
+  getPaperReferenceCornersMm,
+  CoordinateStagePoint,
   PaperCornerTuple,
   PaperFailureReason,
+  PaperOrientation,
   Size,
   ImageDataLike,
 } from '@forma/loomis-core';
+import { ARTrackingState, StateTransitionEntry } from '@forma/loomis-core';
 
 export interface FullPaperAnalysisTelemetry {
   rawSnapshotSize: Size;
@@ -20,6 +27,9 @@ export interface FullPaperAnalysisTelemetry {
   detected: boolean;
   rawCorners: PaperCornerTuple | null;
   previewCorners: PaperCornerTuple | null;
+  coordinateStages?: CoordinateStagePoint[];
+  reprojectionErrorMaxPx?: number | null;
+  reprojectionErrorMeanPx?: number | null;
   confidence: number;
   aspectRatio: number;
   orientation: 'portrait' | 'landscape' | 'none';
@@ -204,27 +214,44 @@ export async function analyzeCapturedPaperPhoto(
   );
 
   let previewCorners: PaperCornerTuple | null = null;
+  let coordinateStages: CoordinateStagePoint[] | undefined;
+  let reprojectionErrorMaxPx: number | null = null;
+  let reprojectionErrorMeanPx: number | null = null;
   let appliedRotationDeg: 0 | 90 | 180 | 270 = 0;
   let effectiveSize: Size = { width: decoded.width, height: decoded.height };
   let visibleFractionX = 1;
   let visibleFractionY = 1;
+  const pxRatio = PixelRatio.get ? PixelRatio.get() : 1;
 
   if (detResult.detected && detResult.corners) {
-    const mapped = mapSnapshotCornersToPreview(detResult.corners, {
+    const pipe = runCoordinatePipeline(detResult.corners, {
       snapshotSize: { width: decoded.width, height: decoded.height },
       previewSize,
       exifOrientation: effectiveExifOrient,
       autoRotateToMatchPreview: true,
       resizeMode: 'cover',
+      pixelRatio: pxRatio,
     });
-    previewCorners = mapped.corners;
-    appliedRotationDeg = mapped.appliedRotationDeg;
-    effectiveSize = mapped.effectiveSize;
-    visibleFractionX = mapped.visibleFractionX;
-    visibleFractionY = mapped.visibleFractionY;
+    previewCorners = pipe.previewNorm;
+    coordinateStages = pipe.stages;
+    appliedRotationDeg = pipe.appliedRotationDeg;
+    effectiveSize = pipe.effectiveSize;
+    visibleFractionX = pipe.visibleFractionX;
+    visibleFractionY = pipe.visibleFractionY;
+
+    const pOrient: PaperOrientation =
+      detResult.orientation === 'landscape' ? 'landscape' : 'portrait';
+    const srcMm = getPaperReferenceCornersMm(pOrient);
+    const dstPx = pipe.screenDp;
+    const hPx = computeHomography(srcMm, dstPx);
+    if (hPx) {
+      const reproj = computeReprojectionErrorPx(srcMm, dstPx, hPx);
+      reprojectionErrorMaxPx = reproj.maxPx;
+      reprojectionErrorMeanPx = reproj.meanPx;
+    }
   } else {
     // Still compute orientation metadata for telemetry even when detection fails
-    const mappedMeta = mapSnapshotCornersToPreview(
+    const pipeMeta = runCoordinatePipeline(
       [
         { x: 0.2, y: 0.2 },
         { x: 0.8, y: 0.2 },
@@ -237,12 +264,14 @@ export async function analyzeCapturedPaperPhoto(
         exifOrientation: effectiveExifOrient,
         autoRotateToMatchPreview: true,
         resizeMode: 'cover',
+        pixelRatio: pxRatio,
       }
     );
-    appliedRotationDeg = mappedMeta.appliedRotationDeg;
-    effectiveSize = mappedMeta.effectiveSize;
-    visibleFractionX = mappedMeta.visibleFractionX;
-    visibleFractionY = mappedMeta.visibleFractionY;
+    coordinateStages = pipeMeta.stages;
+    appliedRotationDeg = pipeMeta.appliedRotationDeg;
+    effectiveSize = pipeMeta.effectiveSize;
+    visibleFractionX = pipeMeta.visibleFractionX;
+    visibleFractionY = pipeMeta.visibleFractionY;
   }
 
   const sMs = detResult.stagesMs || {
@@ -266,6 +295,9 @@ export async function analyzeCapturedPaperPhoto(
     detected: detResult.detected,
     rawCorners: detResult.corners,
     previewCorners,
+    coordinateStages,
+    reprojectionErrorMaxPx,
+    reprojectionErrorMeanPx,
     confidence: detResult.confidence,
     aspectRatio: detResult.aspectRatio,
     orientation: detResult.orientation || 'none',
@@ -326,15 +358,30 @@ export async function runDeskSelfTest(
 
   const image: ImageDataLike = { data, width, height };
   const det = await sharedDetector.detect(image);
-  const mapped =
+  const pxRatio = PixelRatio.get ? PixelRatio.get() : 1;
+  const pipe =
     det.detected && det.corners
-      ? mapSnapshotCornersToPreview(det.corners, {
+      ? runCoordinatePipeline(det.corners, {
           snapshotSize: { width, height },
           previewSize,
           autoRotateToMatchPreview: false,
           resizeMode: 'cover',
+          pixelRatio: pxRatio,
         })
       : null;
+
+  let reprojMax: number | null = null;
+  let reprojMean: number | null = null;
+  if (pipe) {
+    const pOrient: PaperOrientation = det.orientation === 'landscape' ? 'landscape' : 'portrait';
+    const srcMm = getPaperReferenceCornersMm(pOrient);
+    const hPx = computeHomography(srcMm, pipe.screenDp);
+    if (hPx) {
+      const r = computeReprojectionErrorPx(srcMm, pipe.screenDp, hPx);
+      reprojMax = r.maxPx;
+      reprojMean = r.meanPx;
+    }
+  }
 
   const sMs = det.stagesMs || {
     grayscaleMs: 0,
@@ -349,11 +396,14 @@ export async function runDeskSelfTest(
     effectiveSize: { width, height },
     appliedRotationDeg: 0,
     previewSize,
-    visibleFractionX: mapped ? mapped.visibleFractionX : 1,
-    visibleFractionY: mapped ? mapped.visibleFractionY : 1,
+    visibleFractionX: pipe ? pipe.visibleFractionX : 1,
+    visibleFractionY: pipe ? pipe.visibleFractionY : 1,
     detected: det.detected,
     rawCorners: det.corners,
-    previewCorners: mapped ? mapped.corners : null,
+    previewCorners: pipe ? pipe.previewNorm : null,
+    coordinateStages: pipe?.stages,
+    reprojectionErrorMaxPx: reprojMax,
+    reprojectionErrorMeanPx: reprojMean,
     confidence: det.confidence,
     aspectRatio: det.aspectRatio,
     orientation: det.orientation || 'none',
@@ -373,4 +423,42 @@ export async function runDeskSelfTest(
   };
   pushDebugHistory(`self_${deskType}`, selfTestTelemetry);
   return selfTestTelemetry;
+}
+
+export function formatAlignmentReportText(params: {
+  state: ARTrackingState;
+  transitions: StateTransitionEntry[];
+  fps: number;
+  lagMs: number;
+  reprojMaxPx: number | null;
+  realtimeMode: boolean;
+  orientation: PaperOrientation;
+  telemetry: FullPaperAnalysisTelemetry | null;
+}): string {
+  const { state, transitions, fps, lagMs, reprojMaxPx, realtimeMode, orientation, telemetry } = params;
+  const fmtPt = (p: { x: number; y: number }) => `(${Math.round(p.x)},${Math.round(p.y)})`;
+  const lines: string[] = [
+    'FORMA ALIGNMENT REPORT (no photos / no PII)',
+    `State: ${state} | Orient: ${orientation} | Mode: ${realtimeMode ? 'Worklet RT' : 'Slow mode (Expo Go)'}`,
+    `FPS: ${fps.toFixed(1)} | Lag: ${lagMs}ms | ReprojErrorMax: ${reprojMaxPx !== null ? `${reprojMaxPx.toFixed(3)}px` : 'n/a'}`,
+  ];
+  if (telemetry) {
+    lines.push(
+      `Raw: ${telemetry.rawSnapshotSize.width}x${telemetry.rawSnapshotSize.height} -> Eff(${telemetry.appliedRotationDeg}deg): ${telemetry.effectiveSize.width}x${telemetry.effectiveSize.height} | Preview: ${Math.round(telemetry.previewSize.width)}x${Math.round(telemetry.previewSize.height)}`
+    );
+    if (telemetry.coordinateStages && telemetry.coordinateStages.length === 4) {
+      const names = ['TL', 'TR', 'BR', 'BL'];
+      lines.push(
+        `SnapPx:    ${telemetry.coordinateStages.map((s, i) => `${names[i]}${fmtPt(s.snapshotPx)}`).join(' ')}`,
+        `UprightPx: ${telemetry.coordinateStages.map((s, i) => `${names[i]}${fmtPt(s.uprightPx)}`).join(' ')}`,
+        `PreviewPx: ${telemetry.coordinateStages.map((s, i) => `${names[i]}${fmtPt(s.previewPx)}`).join(' ')}`,
+        `ScreenDp:  ${telemetry.coordinateStages.map((s, i) => `${names[i]}${fmtPt(s.screenDp)}`).join(' ')}`
+      );
+    }
+  }
+  lines.push(`Transitions (${transitions.length}):`);
+  for (const t of transitions.slice(-10)) {
+    lines.push(`  ${t.ts} ${t.from} -> ${t.to} (${t.reason})`);
+  }
+  return lines.join('\n');
 }

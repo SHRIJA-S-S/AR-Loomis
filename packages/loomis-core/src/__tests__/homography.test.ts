@@ -1,6 +1,12 @@
 import {
   computeHomography,
   computeCornerDrift,
+  computeReprojectionErrorPx,
+  getPaperReferenceCornersMm,
+  mapNormalizedArtToPaperMm,
+  PAPER_WIDTH_MM,
+  PAPER_HEIGHT_MM,
+  PAPER_MARGIN_MM,
   A4_REFERENCE_CORNERS,
   invert3x3,
   transformPointWithMatrix,
@@ -91,6 +97,46 @@ describe('homography and drift tracking', () => {
     ];
     const pt = transformPointWithMatrix(degenerateMatrix, { x: 5, y: 5 });
     expect(pt).toEqual({ x: 0, y: 0 });
+  });
+
+  test('Hartley-normalized DLT in paper-mm space (portrait 210x297 & landscape 297x210) gives < 0.5 px reprojection error', () => {
+    const dstPx: PaperCornerTuple = [
+      { x: 112, y: 185 },
+      { x: 642, y: 170 },
+      { x: 688, y: 954 },
+      { x: 84, y: 922 },
+    ];
+    for (const orient of ['portrait', 'landscape'] as const) {
+      const srcMm = getPaperReferenceCornersMm(orient);
+      const H = computeHomography(srcMm, dstPx);
+      expect(H).not.toBeNull();
+      const err = computeReprojectionErrorPx(srcMm, dstPx, H!);
+      expect(err.maxPx).toBeLessThan(0.5);
+      expect(err.meanPx).toBeLessThan(0.5);
+    }
+  });
+
+  test('mapNormalizedArtToPaperMm fits overlay inside A4 with 10mm margin and applies mm scale & nudge', () => {
+    const tl = mapNormalizedArtToPaperMm(
+      { x: 0, y: 0 },
+      { orientation: 'portrait', artAspect: PAPER_WIDTH_MM / PAPER_HEIGHT_MM, scale: 1, nudgeXMm: 0, nudgeYMm: 0 }
+    );
+    const br = mapNormalizedArtToPaperMm(
+      { x: 1, y: 1 },
+      { orientation: 'portrait', artAspect: PAPER_WIDTH_MM / PAPER_HEIGHT_MM, scale: 1, nudgeXMm: 0, nudgeYMm: 0 }
+    );
+    expect(tl.x).toBeGreaterThanOrEqual(PAPER_MARGIN_MM - 1e-4);
+    expect(tl.y).toBeGreaterThanOrEqual(PAPER_MARGIN_MM - 1e-4);
+    expect(br.x).toBeLessThanOrEqual(PAPER_WIDTH_MM - PAPER_MARGIN_MM + 1e-4);
+    expect(br.y).toBeLessThanOrEqual(PAPER_HEIGHT_MM - PAPER_MARGIN_MM + 1e-4);
+
+    // Apply +12mm X and -8mm Y nudge in paper-mm space
+    const nudged = mapNormalizedArtToPaperMm(
+      { x: 0.5, y: 0.5 },
+      { orientation: 'portrait', scale: 1, nudgeXMm: 12, nudgeYMm: -8 }
+    );
+    expect(nudged.x).toBeCloseTo(PAPER_WIDTH_MM / 2 + 12, 3);
+    expect(nudged.y).toBeCloseTo(PAPER_HEIGHT_MM / 2 - 8, 3);
   });
 });
 

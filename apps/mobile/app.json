@@ -53,6 +53,14 @@
         }
       ],
       [
+        "react-native-vision-camera",
+        {
+          "cameraPermissionText": "Allow Forma to use the camera for real-time A4 paper tracking.",
+          "enableFrameProcessors": true
+        }
+      ],
+      "expo-dev-client",
+      [
         "expo-image-picker",
         {
           "photosPermission": "Allow Forma to select portrait reference photos for on-device analysis."

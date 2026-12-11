@@ -6,22 +6,29 @@ import {
   PaperCornerTuple,
   HomographyMatrix,
   DetectorType,
+  EraseBrushStroke,
+  PaperOrientation,
   computeHomography,
+  getPaperReferenceCornersMm,
   buildLoomisSteps,
+  buildAnySubjectSteps,
   FIXTURES,
   FIXTURE_SIZES,
   FixtureName,
 } from '@forma/loomis-core';
 
+export type SubjectType = 'face' | 'any';
 export type DrawingMode = 'loomis' | 'edge' | 'combined';
 export type OverlayColor = 'black' | 'cyan' | 'red';
 
 export interface AppSessionState {
-  // Portrait & detection
+  // Subject, portrait & detection
+  subjectType: SubjectType;
   imageUri: string | null;
   fixtureName: FixtureName | 'custom';
   landmarks: FacialLandmarks;
   loomisSteps: Step[];
+  anySubjectSteps: Step[];
   edgeLayers: StepLayer[];
   decodedImage?: ImageDataLike;
   detectorUsed: DetectorType | 'preset';
@@ -29,26 +36,38 @@ export interface AppSessionState {
   lastDetectionMs: number;
   currentStepIndex: number;
 
+  // Any Subject controls (Phase C)
+  anySubjectContrast: number;
+  anySubjectSaliency: number;
+  anySubjectGridSize: number;
+  anySubjectEraseStrokes: EraseBrushStroke[];
+
   // Mode & configuration
   mode: DrawingMode;
   edgeDetail: number; // 0.0 to 1.0
 
-  // Calibration & AR
+  // Calibration & AR (Phase A paper-mm homography)
   calibratedCorners: PaperCornerTuple;
   liveCorners: PaperCornerTuple;
+  paperOrientation: PaperOrientation;
   homography: HomographyMatrix | null;
   isDrifting: boolean;
   lastPaperConfidence: number;
   lastPaperAspectRatio: number;
+  reprojectionErrorMaxPx: number;
 
   // AR Canvas controls
   overlayOpacity: number; // 0.0 to 1.0
   overlayColor: OverlayColor;
   overlayScale: number; // 0.4 to 1.5
-  overlayOffsetX: number; // -0.5 to 0.5
-  overlayOffsetY: number; // -0.5 to 0.5
+  overlayOffsetX: number; // legacy norm offset preserved for backwards compatibility
+  overlayOffsetY: number;
+  artAspect: number; // artwork width/height aspect ratio
+  nudgeXMm: number; // paper-mm nudge
+  nudgeYMm: number; // paper-mm nudge
   isFlipped: boolean;
   showGrid: boolean;
+  showAlignmentPattern: boolean;
   isLocked: boolean;
 }
 
@@ -65,10 +84,12 @@ function createDefaultState(): AppSessionState {
   const cornersCopy = defaultCorners.map((c) => ({ ...c })) as PaperCornerTuple;
 
   return {
+    subjectType: 'face',
     imageUri: null,
     fixtureName: 'frontal',
     landmarks: initialLandmarks,
     loomisSteps: initialSteps,
+    anySubjectSteps: [],
     edgeLayers: [],
     decodedImage: undefined,
     detectorUsed: 'preset',
@@ -76,32 +97,35 @@ function createDefaultState(): AppSessionState {
     lastDetectionMs: 0,
     currentStepIndex: 0,
 
+    anySubjectContrast: 1.15,
+    anySubjectSaliency: 0.65,
+    anySubjectGridSize: 4,
+    anySubjectEraseStrokes: [],
+
     mode: 'loomis',
     edgeDetail: 0.5,
 
     calibratedCorners: cornersCopy.map((c) => ({ ...c })) as PaperCornerTuple,
     liveCorners: cornersCopy.map((c) => ({ ...c })) as PaperCornerTuple,
-    homography: computeHomography(
-      [
-        { x: 0, y: 0 },
-        { x: 1, y: 0 },
-        { x: 1, y: 1.4142 },
-        { x: 0, y: 1.4142 },
-      ],
-      cornersCopy
-    ),
+    paperOrientation: 'portrait',
+    homography: computeHomography(getPaperReferenceCornersMm('portrait'), cornersCopy),
     isDrifting: false,
     lastPaperConfidence: 0,
     lastPaperAspectRatio: 1.4142,
+    reprojectionErrorMaxPx: 0,
 
     overlayOpacity: 0.85,
     overlayColor: 'red',
-    overlayScale: 0.85,
-    overlayOffsetX: 0.075,
-    overlayOffsetY: 0.175,
+    overlayScale: 0.9,
+    overlayOffsetX: 0,
+    overlayOffsetY: 0,
+    artAspect: 0.75,
+    nudgeXMm: 0,
+    nudgeYMm: 0,
     isFlipped: false,
     showGrid: false,
-    isLocked: false,
+    showAlignmentPattern: false,
+    isLocked: true,
   };
 }
 
@@ -134,15 +158,33 @@ export function setPortraitFixture(fixture: FixtureName): void {
   const size = FIXTURE_SIZES[fixture] || { width: 1, height: 1 };
   const steps = buildLoomisSteps(landmarks, size);
   updateSession({
+    subjectType: 'face',
     imageUri: null,
     decodedImage: undefined,
     fixtureName: fixture,
     landmarks,
     loomisSteps: steps,
+    anySubjectSteps: [],
+    anySubjectEraseStrokes: [],
     edgeLayers: [],
     detectorUsed: 'preset',
     rawLandmarkCount: 68,
     lastDetectionMs: 0,
     currentStepIndex: 0,
   });
+}
+
+export function rebuildAnySubjectStepsFromState(image?: ImageDataLike): Step[] {
+  const src = image || appState.decodedImage;
+  if (!src) return [];
+  const { steps } = buildAnySubjectSteps(src, {
+    detail: appState.edgeDetail,
+    contrast: appState.anySubjectContrast,
+    centerSaliency: appState.anySubjectSaliency,
+    eraseStrokes: appState.anySubjectEraseStrokes,
+    gridDivisions: appState.anySubjectGridSize,
+    strokeColor: '#D96B43',
+  });
+  updateSession({ anySubjectSteps: steps });
+  return steps;
 }

@@ -14,11 +14,14 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { COLORS } from '../src/theme/colors';
 import { ConsentNoticeBanner } from '../src/components/ConsentNoticeBanner';
+import { SubjectTypeSelector } from '../src/components/ui/SubjectTypeSelector';
 import { hasGivenConsent, setConsentGiven } from '../src/services/db';
 import {
   updateSession,
   appState,
   setPortraitFixture,
+  rebuildAnySubjectStepsFromState,
+  SubjectType,
 } from '../src/services/store';
 import { processPortraitPhoto } from '../src/services/faceMeshDetector';
 import {
@@ -26,12 +29,18 @@ import {
   FaceQuality,
   DetectorType,
   FixtureName,
+  ImageDataLike,
+  buildAnySubjectSteps,
+  decodeJpegBase64,
 } from '@forma/loomis-core';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 export default function CaptureScreen() {
   const router = useRouter();
   const [showConsent, setShowConsent] = useState(false);
+  const [subjectType, setSubjectType] = useState<SubjectType>(appState.subjectType);
   const [selectedImage, setSelectedImage] = useState<string | null>(appState.imageUri);
+  const [lastDecodedImage, setLastDecodedImage] = useState<ImageDataLike | undefined>(appState.decodedImage);
   const [activeFixture, setActiveFixture] = useState<FixtureName | 'custom'>(appState.fixtureName);
   const [isProcessing, setIsProcessing] = useState(false);
   const [qualityStatus, setQualityStatus] = useState<FaceQuality | null>(null);
@@ -47,6 +56,7 @@ export default function CaptureScreen() {
         }
       });
       setSelectedImage(appState.imageUri);
+      setSubjectType(appState.subjectType);
       setActiveFixture(appState.fixtureName);
       setDetectorUsed(appState.detectorUsed);
       if (appState.imageUri && appState.fixtureName === 'custom') {
@@ -158,6 +168,65 @@ export default function CaptureScreen() {
     }
   };
 
+  const buildAnySubjectFromDecoded = (uri: string | null, decoded: ImageDataLike) => {
+    const { steps } = buildAnySubjectSteps(decoded, {
+      detail: appState.edgeDetail,
+      contrast: appState.anySubjectContrast,
+      centerSaliency: appState.anySubjectSaliency,
+      gridDivisions: appState.anySubjectGridSize,
+    });
+    const artAspect = decoded.width > 0 && decoded.height > 0 ? decoded.width / decoded.height : 0.75;
+    setActiveFixture('custom');
+    updateSession({
+      subjectType: 'any',
+      imageUri: uri,
+      fixtureName: 'custom',
+      decodedImage: decoded,
+      anySubjectSteps: steps,
+      anySubjectEraseStrokes: [],
+      artAspect,
+      currentStepIndex: 0,
+    });
+    setSubjectType('any');
+    setQualityStatus(validateFaceQuality(1, 0.65, 0.35));
+  };
+
+  const handleSelectSubjectType = (nextType: SubjectType) => {
+    setSubjectType(nextType);
+    updateSession({ subjectType: nextType, currentStepIndex: 0 });
+    if (nextType === 'any') {
+      if (lastDecodedImage) {
+        buildAnySubjectFromDecoded(selectedImage, lastDecodedImage);
+      } else if (appState.decodedImage) {
+        rebuildAnySubjectStepsFromState(appState.decodedImage);
+        setQualityStatus(validateFaceQuality(1, 0.65, 0.35));
+      }
+    }
+  };
+
+  const handleSwitchToAnySubjectFallback = () => {
+    let img = lastDecodedImage || appState.decodedImage;
+    if (!img) {
+      // Create a simple shaded sphere sample buffer if user tested a mock simulation error without a real photo
+      const w = 120;
+      const h = 160;
+      const d = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const dist = Math.hypot(x - 60, y - 80);
+          const v = dist < 34 ? Math.max(40, Math.round(180 - (x - 60) * 2)) : 235;
+          const idx = (y * w + x) * 4;
+          d[idx] = v;
+          d[idx + 1] = v;
+          d[idx + 2] = v;
+          d[idx + 3] = 255;
+        }
+      }
+      img = { data: d, width: w, height: h };
+    }
+    buildAnySubjectFromDecoded(selectedImage, img);
+  };
+
   // Process image and validate quality
   const processCapturedImage = async (
     uri: string,
@@ -186,23 +255,53 @@ export default function CaptureScreen() {
         return;
       }
 
+      // If Any Subject mode selected: decode photo directly and build 4 non-face steps
+      if (subjectType === 'any') {
+        let imgB64 = base64;
+        try {
+          const manip = await ImageManipulator.manipulateAsync(
+            uri,
+            [{ resize: { width: 480 } }],
+            { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+          );
+          if (manip.base64) imgB64 = manip.base64;
+        } catch {
+          // Use provided base64
+        }
+        if (imgB64) {
+          const decoded = decodeJpegBase64(imgB64);
+          setLastDecodedImage(decoded);
+          buildAnySubjectFromDecoded(uri, decoded);
+          return;
+        }
+      }
+
       // Execute genuine on-device pixel analysis and landmark detection
       const result = await processPortraitPhoto(uri, base64);
       if (!isMountedRef.current) return;
       setQualityStatus(result.quality);
+      if (result.decodedImage) {
+        setLastDecodedImage(result.decodedImage);
+      }
 
       const used: DetectorType | 'preset' = result.detectorUsed || 'ycbcr_fallback';
       setDetectorUsed(used);
 
       if (result.quality.isValid && result.landmarks && result.steps) {
+        const artAspect =
+          result.decodedImage && result.decodedImage.height > 0
+            ? result.decodedImage.width / result.decodedImage.height
+            : 0.75;
         setActiveFixture('custom');
         updateSession({
+          subjectType: 'face',
           imageUri: uri,
           fixtureName: 'custom',
           landmarks: result.landmarks,
           loomisSteps: result.steps,
           edgeLayers: result.edgeLayers || [],
           decodedImage: result.decodedImage,
+          artAspect,
           detectorUsed: used,
           rawLandmarkCount: result.rawLandmarkCount || result.landmarks.allPoints.length,
           lastDetectionMs: result.inferenceMs || Date.now() - startTime,
@@ -282,6 +381,9 @@ export default function CaptureScreen() {
         <ConsentNoticeBanner onAcknowledge={handleConsentAcknowledge} />
       )}
 
+      {/* Phase C: Face (Loomis) vs Any Subject Toggle */}
+      <SubjectTypeSelector subjectType={subjectType} onSelect={handleSelectSubjectType} />
+
       {/* Preview Card */}
       <View style={styles.previewContainer}>
         {selectedImage ? (
@@ -317,6 +419,16 @@ export default function CaptureScreen() {
           <View style={styles.errorTextCol}>
             <Text style={styles.errorTitle}>Quality Check Notice</Text>
             <Text style={styles.errorMessage}>{qualityStatus.userMessage}</Text>
+            {subjectType === 'face' && (
+              <TouchableOpacity
+                style={{ marginTop: 8, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 12, backgroundColor: COLORS.accent, borderRadius: 8 }}
+                onPress={handleSwitchToAnySubjectFallback}
+              >
+                <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>
+                  🪴 Switch to Any subject instead
+                </Text>
+              </TouchableOpacity>
+            )}
             {permissionBlocked && (
               <TouchableOpacity
                 style={{ marginTop: 8, alignSelf: 'flex-start', paddingVertical: 4, paddingHorizontal: 10, backgroundColor: COLORS.error, borderRadius: 6 }}
@@ -334,10 +446,14 @@ export default function CaptureScreen() {
           <Text style={styles.successIcon}>✓</Text>
           <View style={{ flex: 1 }}>
             <Text style={styles.successMessage}>
-              Face detected cleanly. Landmarks ready for Loomis construction!
+              {subjectType === 'any'
+                ? 'Subject loaded cleanly! 4 drawing steps (Grid, Block-in, Canny, 3-Tone) ready.'
+                : 'Face detected cleanly. Landmarks ready for Loomis construction!'}
             </Text>
-            <Text style={{ fontSize: 11, color: detectorUsed === 'ycbcr_fallback' ? '#92400E' : '#1B5E20', marginTop: 2, fontWeight: '600' }}>
-              {detectorUsed === 'ycbcr_fallback'
+            <Text style={{ fontSize: 11, color: detectorUsed === 'ycbcr_fallback' && subjectType === 'face' ? '#92400E' : '#1B5E20', marginTop: 2, fontWeight: '600' }}>
+              {subjectType === 'any'
+                ? '🪴 Mode: Any subject (non-face tracer)'
+                : detectorUsed === 'ycbcr_fallback'
                 ? '⚠️ Fallback detector (YCbCr heuristic) used — MediaPipe unavailable'
                 : detectorUsed === 'mediapipe'
                 ? '✓ Primary detector: MediaPipe Face Landmarker (offline)'

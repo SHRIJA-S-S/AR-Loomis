@@ -13,10 +13,17 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
+import { useSharedValue } from 'react-native-reanimated';
 import { COLORS } from '../src/theme/colors';
 import { HomographyPaperOverlay } from '../src/components/HomographyPaperOverlay';
 import { DriftAlertBanner } from '../src/components/DriftAlertBanner';
 import { PaperDebugOverlay } from '../src/components/PaperDebugOverlay';
+import { StateHudBar } from '../src/components/ui/StateHudBar';
+import {
+  VisionCameraPaperTracker,
+  isVisionCameraRealtimeAvailable,
+} from '../src/components/VisionCameraPaperTracker';
+import { WorkletPaperResult } from '../src/worklets/paperWorkletDetector';
 import {
   appState,
   updateSession,
@@ -29,6 +36,7 @@ import {
   FullPaperAnalysisTelemetry,
   runDeskSelfTest,
   formatPaperDebugHistoryText,
+  formatAlignmentReportText,
   getLastPaperDebugFrames,
 } from '../src/services/paperFrameAnalyzer';
 import { copyPlainText } from '../src/utils/copyText';
@@ -36,9 +44,10 @@ import {
   buildLandmarkOutlineLayers,
   extractEdgeLayers,
   StepLayer,
-  PaperTrackingFilter,
-  TrackingStatus,
-  computeCornerDrift,
+  ARTrackingState,
+  ARTrackingStateMachine,
+  PaperCornerTuple,
+  PaperOrientation,
 } from '@forma/loomis-core';
 
 export default function ARCanvasScreen() {
@@ -75,25 +84,39 @@ export default function ARCanvasScreen() {
   const [showControlsMenu, setShowControlsMenu] = useState(true);
   const [detectorUsed, setDetectorUsed] = useState(appState.detectorUsed);
 
-  // AR Trace Positioning & Detail
+  // AR Trace Positioning & Detail (paper-mm space)
   const [overlayScale, setOverlayScale] = useState(appState.overlayScale);
-  const [offsetX, setOffsetX] = useState(appState.overlayOffsetX);
-  const [offsetY, setOffsetY] = useState(appState.overlayOffsetY);
+  const [nudgeXMm, setNudgeXMm] = useState(appState.nudgeXMm);
+  const [nudgeYMm, setNudgeYMm] = useState(appState.nudgeYMm);
+  const [paperOrientation, setPaperOrientation] = useState<PaperOrientation>(appState.paperOrientation);
   const [edgeDetail, setEdgeDetail] = useState(appState.edgeDetail);
+  const [showAlignmentPattern, setShowAlignmentPattern] = useState(appState.showAlignmentPattern);
 
-  // Tracking, Occlusion, Autofocus & Debug Telemetry
+  // Phase A/B State Machine, Lag/FPS, Autofocus & Debug Telemetry
+  const [arState, setArState] = useState<ARTrackingState>(appState.isLocked ? 'LOCKED' : 'SCANNING');
   const [isTrackingChecking, setIsTrackingChecking] = useState(false);
-  const [trackingStatus, setTrackingStatus] = useState<TrackingStatus>('LOCKED');
-  const [driftDisplacement, setDriftDisplacement] = useState<number | null>(null);
+  const [reprojErrorPx, setReprojErrorPx] = useState<number | null>(appState.reprojectionErrorMaxPx ?? null);
+  const [lagMs, setLagMs] = useState<number>(0);
+  const [fps, setFps] = useState<number>(0);
   const [showTripodTip, setShowTripodTip] = useState(true);
-  const [afLocked, setAfLocked] = useState(true); // AF locked after calibration
+  const [afLocked, setAfLocked] = useState(true);
   const [showPaperDebug, setShowPaperDebug] = useState(false);
   const [paperTelemetry, setPaperTelemetry] = useState<FullPaperAnalysisTelemetry | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
+  const [useWorkletRealtime] = useState<boolean>(() => isVisionCameraRealtimeAvailable());
 
-  const trackingFilterRef = useRef(
-    new PaperTrackingFilter({ maxLostFrames: 3, minConfidence: 0.72 })
+  const sharedCornersSV = useSharedValue<number[]>([]);
+  const stateMachineRef = useRef(
+    new ARTrackingStateMachine({
+      consistentFramesRequired: 3,
+      maxLostFrames: 3,
+      minConfidence: 0.72,
+      smoothingAlpha: 0.35,
+      outlierJumpRatio: 0.14,
+      lockedDriftRatio: 0.07,
+    })
   );
+  const lastFrameTimestampRef = useRef<number | null>(null);
   const isProcessingFrameRef = useRef(false);
 
   // Lock screen orientation to Portrait while AR Canvas is active
@@ -109,20 +132,30 @@ export default function ARCanvasScreen() {
 
   useEffect(() => {
     let isMounted = true;
-    if (appState.homography) {
-      trackingFilterRef.current.setCalibration(appState.calibratedCorners, appState.homography);
+    const initRes = stateMachineRef.current.setCalibration(
+      appState.calibratedCorners,
+      appState.paperOrientation,
+      true,
+      { width: screenWidth, height: screenHeight }
+    );
+    setArState(initRes.state);
+    if (initRes.reprojectionErrorPx) {
+      setReprojErrorPx(initRes.reprojectionErrorPx.maxPx);
     }
+
     const unsub = subscribe(() => {
       if (!isMounted) return;
       setOpacity(appState.overlayOpacity);
       setColor(appState.overlayColor);
       setIsFlipped(appState.isFlipped);
       setShowGrid(appState.showGrid);
+      setShowAlignmentPattern(appState.showAlignmentPattern);
       setCurrentStepIndex(appState.currentStepIndex);
       setIsDrifting(appState.isDrifting);
       setOverlayScale(appState.overlayScale);
-      setOffsetX(appState.overlayOffsetX);
-      setOffsetY(appState.overlayOffsetY);
+      setNudgeXMm(appState.nudgeXMm);
+      setNudgeYMm(appState.nudgeYMm);
+      setPaperOrientation(appState.paperOrientation);
       setEdgeDetail(appState.edgeDetail);
       setDetectorUsed(appState.detectorUsed);
     });
@@ -132,9 +165,84 @@ export default function ARCanvasScreen() {
     };
   }, []);
 
-  // Confident paper tracking cycle: NEVER moves homography on failed or low-confidence detection
+  const recordLoopRate = (currentLagMs: number) => {
+    const now = Date.now();
+    if (lastFrameTimestampRef.current !== null) {
+      const dt = Math.max(16, now - lastFrameTimestampRef.current);
+      const instFps = Math.min(60, 1000 / dt);
+      setFps((prev) => (prev > 0 ? prev * 0.7 + instFps * 0.3 : instFps));
+    }
+    lastFrameTimestampRef.current = now;
+    setLagMs(currentLagMs);
+  };
+
+  // Phase B real-time Worklet callback (15+ fps when running in Dev Client)
+  const handleWorkletFrame = useCallback(
+    (res: WorkletPaperResult) => {
+      recordLoopRate(res.detectMs);
+      const detCorners: PaperCornerTuple | null =
+        res.detected && res.corners.length === 8
+          ? [
+              { x: res.corners[0], y: res.corners[1] },
+              { x: res.corners[2], y: res.corners[3] },
+              { x: res.corners[4], y: res.corners[5] },
+              { x: res.corners[6], y: res.corners[7] },
+            ]
+          : null;
+      if (detCorners) {
+        sharedCornersSV.value = res.corners;
+      }
+
+      const orient: PaperOrientation =
+        res.orientationCode === 2 ? 'landscape' : 'portrait';
+
+      const smOut = stateMachineRef.current.processFrame(
+        {
+          detected: res.detected,
+          corners: detCorners,
+          confidence: res.confidence,
+          aspectRatio: res.aspectRatio,
+          orientation: res.detected ? orient : 'none',
+        },
+        { width: screenWidth, height: screenHeight }
+      );
+
+      setArState(smOut.state);
+      if (smOut.reprojectionErrorPx) {
+        setReprojErrorPx(smOut.reprojectionErrorPx.maxPx);
+      }
+
+      // Only show drift alert in LOCKED state
+      if (smOut.state === 'LOCKED') {
+        if (smOut.isDrifting) {
+          setIsDrifting(true);
+          updateSession({ isDrifting: true });
+        }
+      } else {
+        if (isDrifting) {
+          setIsDrifting(false);
+          updateSession({ isDrifting: false });
+        }
+        if (smOut.isUpdated && smOut.corners && smOut.homography) {
+          setPaperOrientation(smOut.orientation);
+          updateSession({
+            liveCorners: smOut.corners,
+            paperOrientation: smOut.orientation,
+            homography: smOut.homography,
+            lastPaperConfidence: res.confidence,
+            lastPaperAspectRatio: res.aspectRatio,
+            reprojectionErrorMaxPx: smOut.reprojectionErrorPx?.maxPx ?? 0,
+          });
+        }
+      }
+    },
+    [screenWidth, screenHeight, isDrifting, sharedCornersSV]
+  );
+
+  // Slow mode (Expo Go) snapshot paper tracking cycle -> feeds identical ARTrackingStateMachine
   const checkPaperTracking = async () => {
     if (
+      useWorkletRealtime ||
       !isFocused ||
       !cameraRef.current ||
       !permission?.granted ||
@@ -163,38 +271,39 @@ export default function ARCanvasScreen() {
         'ar-canvas'
       );
       setPaperTelemetry(analysis);
+      recordLoopRate(analysis.stagesMs.totalMs);
 
-      // When overlay is fixed/locked, keep debug telemetry updated without moving overlay
-      if (isLocked) {
-        setTrackingStatus('LOCKED');
-        return;
+      const smOut = stateMachineRef.current.processFrame(
+        {
+          detected: analysis.detected,
+          corners: analysis.previewCorners,
+          confidence: analysis.confidence,
+          aspectRatio: analysis.aspectRatio,
+          orientation: analysis.orientation,
+        },
+        { width: screenWidth, height: screenHeight }
+      );
+
+      setArState(smOut.state);
+      if (smOut.reprojectionErrorPx) {
+        setReprojErrorPx(smOut.reprojectionErrorPx.maxPx);
       }
 
-      const filterResult = trackingFilterRef.current.processFrame({
-        detected: analysis.detected,
-        corners: analysis.previewCorners,
-        confidence: analysis.confidence,
-        aspectRatio: analysis.aspectRatio,
-        orientation: analysis.orientation,
-      });
-      setTrackingStatus(filterResult.status);
-
-      // Only evaluate drift & update homography when 3 consecutive confident frames succeeded
-      if (filterResult.isUpdated && filterResult.corners && filterResult.homography) {
-        const drift = computeCornerDrift(appState.calibratedCorners, filterResult.corners, 0.07);
-        setDriftDisplacement(drift.maxDisplacement);
-
-        if (drift.isDrifting) {
-          setIsDrifting(true);
-          updateSession({ isDrifting: true });
-        } else {
-          setIsDrifting(false);
+      if (smOut.state === 'LOCKED') {
+        setIsDrifting(smOut.isDrifting);
+        updateSession({ isDrifting: smOut.isDrifting });
+      } else {
+        setIsDrifting(false);
+        if (smOut.isUpdated && smOut.corners && smOut.homography) {
+          setPaperOrientation(smOut.orientation);
           updateSession({
             isDrifting: false,
-            liveCorners: filterResult.corners,
-            homography: filterResult.homography,
+            liveCorners: smOut.corners,
+            paperOrientation: smOut.orientation,
+            homography: smOut.homography,
             lastPaperConfidence: analysis.confidence,
             lastPaperAspectRatio: analysis.aspectRatio,
+            reprojectionErrorMaxPx: smOut.reprojectionErrorPx?.maxPx ?? 0,
           });
         }
       }
@@ -206,10 +315,10 @@ export default function ARCanvasScreen() {
     }
   };
 
-  // Throttled ~2 fps tracking loop when tracking is unlocked OR debug view is active
+  // Throttled ~2 fps snapshot loop for Slow Mode (Expo Go) when tracking OR debug HUD open
   useEffect(() => {
     let isMounted = true;
-    if (!isFocused || !permission?.granted || (isLocked && !showPaperDebug)) return;
+    if (useWorkletRealtime || !isFocused || !permission?.granted || (isLocked && !showPaperDebug)) return;
 
     const interval = setInterval(() => {
       if (isMounted) {
@@ -221,11 +330,15 @@ export default function ARCanvasScreen() {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [isFocused, isLocked, showPaperDebug, permission?.granted]);
+  }, [useWorkletRealtime, isFocused, isLocked, showPaperDebug, permission?.granted]);
 
   const handleRunDeskSelfTest = async (kind: 'dark_desk' | 'light_desk') => {
     const res = await runDeskSelfTest(kind, { width: screenWidth, height: screenHeight });
     setPaperTelemetry(res);
+    setLagMs(res.stagesMs.totalMs);
+    if (res.reprojectionErrorMaxPx !== undefined && res.reprojectionErrorMaxPx !== null) {
+      setReprojErrorPx(res.reprojectionErrorMaxPx);
+    }
   };
 
   const handleCopyDebugHistory = async () => {
@@ -237,12 +350,33 @@ export default function ARCanvasScreen() {
     setTimeout(() => setCopyToast(null), 2500);
   };
 
-  // Determine active layers to render based on current mode & detail
+  const handleCopyAlignmentReport = async () => {
+    const text = formatAlignmentReportText({
+      state: arState,
+      transitions: stateMachineRef.current.getTransitions(),
+      fps,
+      lagMs,
+      reprojMaxPx: reprojErrorPx,
+      realtimeMode: useWorkletRealtime,
+      orientation: paperOrientation,
+      telemetry: paperTelemetry,
+    });
+    const res = await copyPlainText(text);
+    setCopyToast(
+      res === 'failed' ? 'Clipboard failed' : '✓ Copied alignment report'
+    );
+    setTimeout(() => setCopyToast(null), 2500);
+  };
+
+  // Determine active layers to render (supports both Face Loomis and Non-Face Any Subject!)
   let activeLayers: StepLayer[] = [];
   const activeColorHex =
     color === 'cyan' ? '#00E5FF' : color === 'black' ? '#222222' : '#D96B43';
 
-  if (appState.mode === 'loomis') {
+  if (appState.subjectType === 'any' && appState.anySubjectSteps.length > 0) {
+    const safeIdx = Math.max(0, Math.min(appState.anySubjectSteps.length - 1, currentStepIndex));
+    activeLayers = appState.anySubjectSteps[safeIdx].layers;
+  } else if (appState.mode === 'loomis') {
     const step = appState.loomisSteps[currentStepIndex] || appState.loomisSteps[0];
     activeLayers = step.layers;
   } else if (appState.mode === 'edge') {
@@ -266,10 +400,17 @@ export default function ARCanvasScreen() {
   }
 
   const handleToggleLock = () => {
-    const next = !isLocked;
-    setIsLocked(next);
-    setTrackingStatus(next ? 'LOCKED' : 'TRACKING');
-    updateSession({ isLocked: next });
+    const nextLocked = !isLocked;
+    setIsLocked(nextLocked);
+    if (nextLocked) {
+      stateMachineRef.current.lock();
+    } else {
+      stateMachineRef.current.followPaper();
+      setIsDrifting(false);
+      updateSession({ isDrifting: false });
+    }
+    setArState(stateMachineRef.current.getState());
+    updateSession({ isLocked: nextLocked });
   };
 
   const handleToggleFlip = () => {
@@ -300,19 +441,19 @@ export default function ARCanvasScreen() {
     updateSession({ overlayScale: next });
   };
 
-  const handleNudge = (dx: number, dy: number) => {
-    const nextX = Math.max(-0.4, Math.min(0.4, Number((offsetX + dx).toFixed(3))));
-    const nextY = Math.max(-0.4, Math.min(0.4, Number((offsetY + dy).toFixed(3))));
-    setOffsetX(nextX);
-    setOffsetY(nextY);
-    updateSession({ overlayOffsetX: nextX, overlayOffsetY: nextY });
+  const handleNudgeMm = (dxMm: number, dyMm: number) => {
+    const nextX = Math.max(-60, Math.min(60, Math.round(nudgeXMm + dxMm)));
+    const nextY = Math.max(-80, Math.min(80, Math.round(nudgeYMm + dyMm)));
+    setNudgeXMm(nextX);
+    setNudgeYMm(nextY);
+    updateSession({ nudgeXMm: nextX, nudgeYMm: nextY });
   };
 
   const handleResetPosition = () => {
-    setOverlayScale(0.85);
-    setOffsetX(0.075);
-    setOffsetY(0.175);
-    updateSession({ overlayScale: 0.85, overlayOffsetX: 0.075, overlayOffsetY: 0.175 });
+    setOverlayScale(0.9);
+    setNudgeXMm(0);
+    setNudgeYMm(0);
+    updateSession({ overlayScale: 0.9, nudgeXMm: 0, nudgeYMm: 0 });
   };
 
   const handleDetailChange = (lvl: number) => {
@@ -360,13 +501,23 @@ export default function ARCanvasScreen() {
         }}
       >
         {isFocused && permission?.granted ? (
-          <CameraView
-            ref={cameraRef}
-            style={StyleSheet.absoluteFill}
-            facing="back"
-            autofocus={afLocked ? 'on' : 'off'}
-            animateShutter={false}
-          />
+          useWorkletRealtime ? (
+            <VisionCameraPaperTracker
+              isActive={isFocused}
+              previewWidth={screenWidth}
+              previewHeight={screenHeight}
+              sharedCorners={sharedCornersSV}
+              onWorkletResult={handleWorkletFrame}
+            />
+          ) : (
+            <CameraView
+              ref={cameraRef}
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              autofocus={afLocked ? 'on' : 'off'}
+              animateShutter={false}
+            />
+          )
         ) : (
           <View style={styles.deskStream}>
             <View style={styles.paperSheetGraphic}>
@@ -396,35 +547,43 @@ export default function ARCanvasScreen() {
           </View>
         )}
 
-        {/* Locked Homography Projection Overlay */}
+        {/* Paper-mm Homography Projection Overlay + Alignment Test Pattern */}
         <HomographyPaperOverlay
           layers={activeLayers}
           homography={appState.homography}
           paperCorners={isLocked ? appState.calibratedCorners : appState.liveCorners}
+          paperOrientation={paperOrientation}
           viewWidth={screenWidth}
           viewHeight={screenHeight}
           opacity={opacity}
           overlayColor={color}
           isFlipped={isFlipped}
           showGrid={showGrid}
+          showAlignmentPattern={showAlignmentPattern}
           isLocked={isLocked}
           overlayScale={overlayScale}
-          offsetX={offsetX}
-          offsetY={offsetY}
+          nudgeXMm={nudgeXMm}
+          nudgeYMm={nudgeYMm}
+          artAspect={appState.artAspect}
+          sharedCornersSV={useWorkletRealtime ? sharedCornersSV : undefined}
         />
 
-        {/* Toggleable Paper Debug Overlay (Item 1) */}
+        {/* Toggleable Paper Debug Overlay (Phase A stage corners + alignment report) */}
         <PaperDebugOverlay
           visible={showPaperDebug}
           telemetry={paperTelemetry}
           viewWidth={screenWidth}
           viewHeight={screenHeight}
-          trackerState={isLocked ? 'FIXED_LOCK' : trackingStatus}
+          trackerState={arState}
+          reprojErrorPx={reprojErrorPx}
+          fps={fps}
+          lagMs={lagMs}
           onRunDeskTest={handleRunDeskSelfTest}
+          onCopyAlignmentReport={handleCopyAlignmentReport}
         />
 
         {/* Fallback Face Detector Notice */}
-        {detectorUsed === 'ycbcr_fallback' && !showPaperDebug && (
+        {appState.subjectType === 'face' && detectorUsed === 'ycbcr_fallback' && !showPaperDebug && (
           <View style={styles.fallbackFaceNotice}>
             <Text style={styles.fallbackFaceText}>
               ⚠️ Fallback detector (YCbCr heuristic) active for face landmarks
@@ -433,11 +592,11 @@ export default function ARCanvasScreen() {
         )}
 
         {/* Paper Lost Banner */}
-        {trackingStatus === 'LOST' && !isLocked && (
+        {arState === 'LOST' && (
           <View style={styles.paperLostBanner}>
             <Text style={styles.paperLostTitle}>⚠️ Paper Lost</Text>
             <Text style={styles.paperLostSub}>
-              A4 corners occluded or out of view. Overlay remains locked to calibrated position.
+              A4 corners occluded or out of view. Overlay holds last good calibrated homography.
             </Text>
           </View>
         )}
@@ -454,9 +613,9 @@ export default function ARCanvasScreen() {
           </View>
         )}
 
-        {/* Drift Alert Banner */}
+        {/* Drift Alert Banner ONLY in LOCKED state */}
         <DriftAlertBanner
-          isDrifting={isDrifting}
+          isDrifting={arState === 'LOCKED' && isDrifting}
           onRecalibrate={() => router.push('/calibrate')}
           onDismiss={() => {
             setIsDrifting(false);
@@ -464,53 +623,26 @@ export default function ARCanvasScreen() {
           }}
         />
 
-        {/* Top Minimal HUD Bar */}
-        <View style={styles.topHUD}>
-          <TouchableOpacity style={styles.hudPill} onPress={() => router.push('/home')}>
-            <Text style={styles.hudPillText}>← Exit</Text>
-          </TouchableOpacity>
-
-          <View style={styles.statusPill}>
-            <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor: isLocked
-                    ? '#FFB800'
-                    : trackingStatus === 'LOST'
-                    ? '#FF334B'
-                    : '#00E676',
-                },
-              ]}
-            />
-            <Text style={styles.statusText}>
-              {isLocked
-                ? 'H LOCKED 🔒'
-                : trackingStatus === 'LOST'
-                ? 'PAPER LOST'
-                : isTrackingChecking
-                ? 'SCANNING...'
-                : driftDisplacement !== null
-                ? `TRACKING (${(driftDisplacement * 100).toFixed(0)}%)`
-                : 'AR TRACKING'}
-            </Text>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            <TouchableOpacity
-              style={[styles.hudPill, showPaperDebug && { backgroundColor: '#15803D' }]}
-              onPress={() => setShowPaperDebug(!showPaperDebug)}
-            >
-              <Text style={styles.hudPillText}>🐞</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.hudPill}
-              onPress={() => setShowControlsMenu(!showControlsMenu)}
-            >
-              <Text style={styles.hudPillText}>{showControlsMenu ? 'Hide' : 'HUD'}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        {/* Phase A/D State HUD Bar: state chip, Lock / Follow paper, metrics, toggles */}
+        <StateHudBar
+          arState={arState}
+          fps={fps}
+          lagMs={lagMs}
+          reprojErrorPx={reprojErrorPx}
+          realtimeMode={useWorkletRealtime}
+          showAlignmentPattern={showAlignmentPattern}
+          showDebug={showPaperDebug}
+          showControls={showControlsMenu}
+          onExit={() => router.push('/home')}
+          onToggleLockOrFollow={handleToggleLock}
+          onToggleAlignmentPattern={() => {
+            const next = !showAlignmentPattern;
+            setShowAlignmentPattern(next);
+            updateSession({ showAlignmentPattern: next });
+          }}
+          onToggleDebug={() => setShowPaperDebug(!showPaperDebug)}
+          onToggleControls={() => setShowControlsMenu(!showControlsMenu)}
+        />
 
         {/* Saved Toast Feedback */}
         {isSavedFeedback && (
@@ -534,11 +666,13 @@ export default function ARCanvasScreen() {
         {/* Minimal Floating Controls HUD */}
         {showControlsMenu && (
           <View style={styles.floatingHUD}>
-            {appState.mode === 'loomis' && (
+            {(appState.mode === 'loomis' || appState.subjectType === 'any') && (
               <View style={styles.hudRow}>
-                <Text style={styles.hudLabel}>Loomis Step:</Text>
+                <Text style={styles.hudLabel}>
+                  {appState.subjectType === 'any' ? 'Subject Step:' : 'Loomis Step:'}
+                </Text>
                 <View style={styles.stepBtnRow}>
-                  {[0, 1, 2, 3, 4].map((stepIdx) => (
+                  {(appState.subjectType === 'any' ? [0, 1, 2, 3] : [0, 1, 2, 3, 4]).map((stepIdx) => (
                     <TouchableOpacity
                       key={stepIdx}
                       style={[
@@ -597,7 +731,7 @@ export default function ARCanvasScreen() {
             )}
 
             <View style={styles.hudRow}>
-              <Text style={styles.hudLabel}>Position & Scale:</Text>
+              <Text style={styles.hudLabel}>Scale &amp; Nudge (mm):</Text>
               <View style={styles.positionBtnRow}>
                 <TouchableOpacity style={styles.posBtn} onPress={() => handleScale(-0.05)}>
                   <Text style={styles.posBtnText}>－</Text>
@@ -606,20 +740,20 @@ export default function ARCanvasScreen() {
                 <TouchableOpacity style={styles.posBtn} onPress={() => handleScale(0.05)}>
                   <Text style={styles.posBtnText}>＋</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudge(-0.02, 0)}>
+                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudgeMm(-5, 0)}>
                   <Text style={styles.posNudgeText}>←</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudge(0.02, 0)}>
+                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudgeMm(5, 0)}>
                   <Text style={styles.posNudgeText}>→</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudge(0, -0.02)}>
+                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudgeMm(0, -5)}>
                   <Text style={styles.posNudgeText}>↑</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudge(0, 0.02)}>
+                <TouchableOpacity style={styles.posNudgeBtn} onPress={() => handleNudgeMm(0, 5)}>
                   <Text style={styles.posNudgeText}>↓</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.posResetBtn} onPress={handleResetPosition}>
-                  <Text style={styles.posResetText}>Center</Text>
+                  <Text style={styles.posResetText}>0mm</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -740,6 +874,13 @@ export default function ARCanvasScreen() {
                 onPress={handleCopyDebugHistory}
               >
                 <Text style={styles.driftTestText}>📋 Copy debug</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.driftTestBtn}
+                onPress={handleCopyAlignmentReport}
+              >
+                <Text style={styles.driftTestText}>📐 Align Report</Text>
               </TouchableOpacity>
 
               <TouchableOpacity

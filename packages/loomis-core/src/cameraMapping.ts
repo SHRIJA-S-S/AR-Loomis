@@ -159,6 +159,159 @@ export function mapSnapshotPointToPreview(
   };
 }
 
+export interface CoordinateStagePoint {
+  snapshotPx: Point2D;
+  uprightPx: Point2D;
+  previewPx: Point2D;
+  screenDp: Point2D;
+}
+
+export interface CoordinatePipelineResult {
+  stages: CoordinateStagePoint[];
+  snapshotNorm: PaperCornerTuple;
+  uprightNorm: PaperCornerTuple;
+  previewNorm: PaperCornerTuple;
+  screenDp: PaperCornerTuple;
+  appliedRotationDeg: 0 | 90 | 180 | 270;
+  effectiveSize: Size;
+  visibleFractionX: number;
+  visibleFractionY: number;
+  pixelRatio: number;
+}
+
+/**
+ * Single authoritative 4-stage coordinate transform for a normalized snapshot point:
+ * Stage 1: snapshot px -> Stage 2: upright px (EXIF / sensor rotation + mirror)
+ * -> Stage 3: preview px (CameraView cover/contain crop) -> Stage 4: screen dp (preview dp units).
+ */
+export function transformSnapshotPointThroughPipeline(
+  normPt: Point2D,
+  options: SnapshotMappingOptions & { pixelRatio?: number }
+): CoordinateStagePoint & {
+  uprightNormPt: Point2D;
+  previewNormPt: Point2D;
+  appliedRotationDeg: 0 | 90 | 180 | 270;
+  effectiveSize: Size;
+  visibleFractionX: number;
+  visibleFractionY: number;
+} {
+  const {
+    snapshotSize,
+    previewSize,
+    exifOrientation,
+    autoRotateToMatchPreview = true,
+    isMirrored = false,
+    resizeMode = 'cover',
+    pixelRatio = 1,
+  } = options;
+
+  const sw = Math.max(1, snapshotSize.width);
+  const sh = Math.max(1, snapshotSize.height);
+  const pw = Math.max(1, previewSize.width);
+  const ph = Math.max(1, previewSize.height);
+  const pr = Math.max(0.5, pixelRatio);
+
+  const snapshotPx: Point2D = { x: normPt.x * sw, y: normPt.y * sh };
+
+  // Reuse core rotation/mirror logic by mapping upright step cleanly
+  let ux = normPt.x;
+  let uy = normPt.y;
+  let effW = sw;
+  let effH = sh;
+  let appliedRotationDeg: 0 | 90 | 180 | 270 = 0;
+
+  if (exifOrientation && exifOrientation >= 1 && exifOrientation <= 8) {
+    switch (exifOrientation) {
+      case 1: break;
+      case 2: ux = 1 - normPt.x; break;
+      case 3: ux = 1 - normPt.x; uy = 1 - normPt.y; appliedRotationDeg = 180; break;
+      case 4: uy = 1 - normPt.y; appliedRotationDeg = 180; break;
+      case 5: ux = normPt.y; uy = normPt.x; effW = sh; effH = sw; appliedRotationDeg = 90; break;
+      case 6: ux = 1 - normPt.y; uy = normPt.x; effW = sh; effH = sw; appliedRotationDeg = 90; break;
+      case 7: ux = 1 - normPt.y; uy = 1 - normPt.x; effW = sh; effH = sw; appliedRotationDeg = 270; break;
+      case 8: ux = normPt.y; uy = 1 - normPt.x; effW = sh; effH = sw; appliedRotationDeg = 270; break;
+    }
+  }
+
+  const effLandscape = effW > effH;
+  const previewLandscape = pw > ph;
+  if (autoRotateToMatchPreview && effLandscape !== previewLandscape && appliedRotationDeg === 0) {
+    const rx = 1 - uy;
+    const ry = ux;
+    ux = rx;
+    uy = ry;
+    const tmp = effW;
+    effW = effH;
+    effH = tmp;
+    appliedRotationDeg = 90;
+  }
+
+  if (isMirrored) {
+    ux = 1 - ux;
+  }
+
+  const uprightNormPt: Point2D = { x: ux, y: uy };
+  const uprightPx: Point2D = { x: ux * effW, y: uy * effH };
+
+  // Compute aspect-fill/fit to preview
+  const res = mapSnapshotPointToPreview(normPt, options);
+  const previewNormPt = res.point;
+  const screenDp: Point2D = { x: previewNormPt.x * pw, y: previewNormPt.y * ph };
+  const previewPx: Point2D = { x: screenDp.x * pr, y: screenDp.y * pr };
+
+  return {
+    snapshotPx,
+    uprightPx,
+    previewPx,
+    screenDp,
+    uprightNormPt,
+    previewNormPt,
+    appliedRotationDeg: res.appliedRotationDeg,
+    effectiveSize: res.effectiveSize,
+    visibleFractionX: res.visibleFractionX,
+    visibleFractionY: res.visibleFractionY,
+  };
+}
+
+/**
+ * Runs the full 4-corner quad through the 4-stage coordinate pipeline and preserves
+ * preview-space [TL, TR, BR, BL] ordering across all stages for debug HUD logging.
+ */
+export function runCoordinatePipeline(
+  snapshotCornersNorm: PaperCornerTuple,
+  options: SnapshotMappingOptions & { pixelRatio?: number }
+): CoordinatePipelineResult {
+  const mappedPts = snapshotCornersNorm.map((c, idx) => ({
+    idx,
+    ...transformSnapshotPointThroughPipeline(c, options),
+  }));
+
+  // Order by preview coordinates into [TL, TR, BR, BL]
+  const byY = [...mappedPts].sort((a, b) => a.previewNormPt.y - b.previewNormPt.y);
+  const topTwo = byY.slice(0, 2).sort((a, b) => a.previewNormPt.x - b.previewNormPt.x);
+  const bottomTwo = byY.slice(2, 4).sort((a, b) => a.previewNormPt.x - b.previewNormPt.x);
+  const ordered = [topTwo[0], topTwo[1], bottomTwo[1], bottomTwo[0]];
+
+  const first = ordered[0];
+  return {
+    stages: ordered.map(({ snapshotPx, uprightPx, previewPx, screenDp }) => ({
+      snapshotPx,
+      uprightPx,
+      previewPx,
+      screenDp,
+    })),
+    snapshotNorm: ordered.map((o) => snapshotCornersNorm[o.idx]) as PaperCornerTuple,
+    uprightNorm: ordered.map((o) => o.uprightNormPt) as PaperCornerTuple,
+    previewNorm: ordered.map((o) => o.previewNormPt) as PaperCornerTuple,
+    screenDp: ordered.map((o) => o.screenDp) as PaperCornerTuple,
+    appliedRotationDeg: first.appliedRotationDeg,
+    effectiveSize: first.effectiveSize,
+    visibleFractionX: first.visibleFractionX,
+    visibleFractionY: first.visibleFractionY,
+    pixelRatio: options.pixelRatio ?? 1,
+  };
+}
+
 /**
  * Prevents EXIF double-rotation when ImageManipulator has already baked a 90/270 deg EXIF tag
  * into the decoded pixel buffer (detected when raw sensor dimensions vs decoded dimensions swap orientation).

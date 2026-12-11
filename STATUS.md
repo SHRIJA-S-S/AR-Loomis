@@ -1,31 +1,29 @@
 # Forma (AR-Loomis) Status
 
 ## RUNS
-- `npx expo-doctor` (apps/mobile): 20/20 checks passed (SDK 58.1.1, RN 0.88.1, `expo-clipboard`).
-- `npm test --workspace=packages/loomis-core`: 13/13 suites, 74/74 tests pass (incl. EXIF double-rotation guard in `cameraMapping.test.ts`).
+- `npm run build && npm test --workspace=packages/loomis-core`: 15/15 suites, 83/83 tests pass (90.32% line coverage; Hartley DLT < 0.5px reproj, 4-stage coordinate pipeline, AR state machine, Any Subject 4 steps).
 - `npx tsc --noEmit --project apps/mobile/tsconfig.json`: 0 errors.
-- `npx expo export --platform web --clear` + `verify-app.js`: full flow + Diagnostics self-test, `0` page errors, `0` external requests (`screenshots/`).
-- Settings > Diagnostics (`25_settings_diagnostics.png`): `Detector: mediapipe (bridge=ready, loadMs=1014)`, `decode=2ms`, `paperDetect=12ms`, SQLite/File fallback PASS, `Copy report` (17 lines <= 40, no PII/photos).
-- Calibrate & AR Canvas (`16b`, `18b`): matching full-screen `412x892` preview box (`1:1`), `Copy debug` copies 20-frame history (`✓ Copied 3 debug frame(s)`), Dark Desk 97% (9ms) & Light Desk 95% (2ms).
-- Release APK built before Diagnostics edit (`1a1ffd2`, 48,091,037 B): `aapt` + manifest prove `targetSdkVersion='36'`; rebuild Gradle for APK with Diagnostics screen.
+- `npx expo export --platform web --clear` + `verify-app.js`: full flow + Phase A Alignment Pattern (`18c`) + Phase C Any Subject (`26`) + Diagnostics (`25`), `0` page errors, `0` external requests.
+- Paper Debug HUD (`16b`, `18b`): 4-stage coords (`SnapPx->UpPx->PrevPx->ScrDp`), `ReprojErr: 0.000px`, Dark Desk 97% (18ms) & Light Desk 95% (9ms).
+- Diagnostics self-test (`25`): `Detector: mediapipe (bridge=ready, loadMs=1311)`, `Copy report` (17 lines <= 40, no PII/photos).
+- Dev Client APK (`apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`, 105,789,438 B): built with JDK 17 + VisionCamera v4 + resize-plugin + worklets-core + dev-client; `aapt` & manifest prove `targetSdkVersion='36'`.
 
 ## BROKEN
-- None known on Jest, TypeScript, Web export/walkthrough, or Diagnostics report generation.
-- Emscripten WASM prints `INFO: Created TensorFlow Lite XNNPACK delegate for CPU.` to `console.error` when MediaPipe initializes cleanly.
+- `npx expo-doctor`: 19/20 (7 Expo SDK 58 minor/patch bumps published upstream since lock).
+- Live VisionCamera >= 15 fps / < 100 ms target & physical A4 alignment UNTESTED until run on phone.
 
 ## UNVERIFIED (Needs Physical Android Phone)
-- Physical phone launch (Expo Go SDK 58 or rebuilt release APK).
-- Real `CameraView` `takePictureAsync` (avg of 10), physical sensor EXIF/orientation (`resolveEffectiveExifOrientation`), dark/light A4 desk auto-detect, `Manual 4-Tap`, autofocus lock, and `"Paper lost"` occlusion.
-- On-device Android `WebView` MediaPipe inference (`detectorType=mediapipe`), `expo-sqlite` + `File` write/read self-tests, camera permissions, and persisted drawing reload after app kill.
-- Clipboard copy (`expo-clipboard`) and manual checklist persistence across app restarts on Android hardware.
-- Real portrait diversity eval (`docs/eval/samples/` is empty; `docs/eval/` 10-portrait suite is SYNTHETIC).
+- Installing & running Dev Client APK (`app-debug.apk`) or Expo Go (`Slow mode`).
+- Real-time VisionCamera worklet FPS (`>= 15 fps`), lag (`< 100 ms`), and Reanimated quad overlay.
+- Real A4 sheet (portrait & landscape, dark & light desk): Calibration->AR scale parity, 10mm alignment ticks, `LOCKED` drift alert, `TRACKING` smoothing/outlier rejection, and `LOST` hand-occlusion.
+- Non-face `Any Subject` (`Face`/`Any` switch, brush erase, Canny/contrast/3-tone) on real camera/gallery photos & physical A4.
+- Android `WebView` MediaPipe inference, `expo-sqlite` + `File` persistence across restart, `Copy alignment report`.
 
 ## BLOCKED ON ME
-- Open Expo Go (SDK 58) on your phone -> `Settings > Diagnostics` -> tap `▶ Run self-test`, tick `Test checklist`, tap `📋 Copy report`, and paste the text here.
-- Also test real A4 desk calibration in `Calibrate` / `AR Canvas`, tap `🐞` -> `📋 Copy debug`, and paste the 20-frame debug text here.
-- If delivering a standalone APK including Diagnostics, rebuild `apps/mobile/android` (`gradlew.bat assembleRelease`).
+- Install Dev Client APK (`adb install -r apps\mobile\android\app\build\outputs\apk\debug\app-debug.apk`) or copy APK to phone, then start Metro (`cd apps/mobile && npx expo start --dev-client --lan`).
+- Follow `docs/PHONE_TEST.md`, open `Settings > Diagnostics` (`Copy report`) + `AR Canvas > 🐞` (`Copy align`), and paste reports here.
 
 ## NEXT 3 TASKS
-1. Run `Settings > Diagnostics` + `Copy report` and `Calibrate/AR Canvas` `Copy debug` on physical phone via Expo Go.
-2. Inspect user-pasted `Diagnostics` + 20-frame `Copy debug` text to tune real phone camera rotation, crop, or paper thresholds if needed.
-3. Rebuild Android release APK once phone diagnostics pass and push `master` to `origin`.
+1. Install `app-debug.apk` on Android phone and run `docs/PHONE_TEST.md` (Portrait + Landscape A4, Dark + Light desk).
+2. Paste `Diagnostics` + `Copy alignment report` telemetry here to verify `>= 15 fps`, `< 100 ms` lag, and `< 0.5 px` corner fit.
+3. Run `node scripts/eval-real-samples.js` with consented portraits and tune Any Subject / VisionCamera thresholds from phone logs.

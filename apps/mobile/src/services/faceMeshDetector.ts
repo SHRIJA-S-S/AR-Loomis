@@ -103,6 +103,7 @@ export async function processPortraitPhoto(
       );
       return {
         quality: detectionResult.quality,
+        decodedImage,
         detectorUsed,
         inferenceMs: Date.now() - startTime,
       };

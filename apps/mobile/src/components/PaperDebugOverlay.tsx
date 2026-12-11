@@ -14,7 +14,11 @@ interface PaperDebugOverlayProps {
   viewWidth: number;
   viewHeight: number;
   trackerState?: string;
+  reprojErrorPx?: number | null;
+  fps?: number;
+  lagMs?: number;
   onRunDeskTest?: (kind: 'dark_desk' | 'light_desk') => void;
+  onCopyAlignmentReport?: () => Promise<void> | void;
 }
 
 export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
@@ -23,7 +27,11 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
   viewWidth,
   viewHeight,
   trackerState,
+  reprojErrorPx,
+  fps,
+  lagMs,
   onRunDeskTest,
+  onCopyAlignmentReport,
 }) => {
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   if (!visible) return null;
@@ -37,6 +45,16 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
     );
     setTimeout(() => setCopyStatus(null), 2500);
   };
+
+  const handleCopyAlign = async () => {
+    if (!onCopyAlignmentReport) return;
+    await onCopyAlignmentReport();
+    setCopyStatus('Copied alignment report');
+    setTimeout(() => setCopyStatus(null), 2500);
+  };
+
+  const fmtPts = (pts: { x: number; y: number }[]) =>
+    pts.map((p) => `(${Math.round(p.x)},${Math.round(p.y)})`).join(' ');
 
   const corners = telemetry?.previewCorners;
   const polyPoints = corners
@@ -98,7 +116,27 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
             </Text>
             <Text style={styles.line}>
               ms: snap={telemetry.stagesMs.snapMs} resize={telemetry.stagesMs.resizeMs} dec={telemetry.stagesMs.decodeMs} gray={telemetry.stagesMs.grayscaleMs} blur={telemetry.stagesMs.blurMs} edge={telemetry.stagesMs.edgeThresholdMs} quad={telemetry.stagesMs.contourQuadMs} | total={telemetry.stagesMs.totalMs}ms
+              {fps !== undefined ? ` | ${fps.toFixed(1)}fps lag=${lagMs ?? 0}ms` : ''}
             </Text>
+            <Text style={styles.line}>
+              ReprojErr: {(reprojErrorPx ?? telemetry.reprojectionErrorMaxPx) !== null && (reprojErrorPx ?? telemetry.reprojectionErrorMaxPx) !== undefined ? `${(reprojErrorPx ?? telemetry.reprojectionErrorMaxPx)!.toFixed(3)}px (<0.5 target)` : 'n/a'}
+            </Text>
+            {telemetry.coordinateStages && telemetry.coordinateStages.length === 4 && (
+              <>
+                <Text style={styles.stageLine}>
+                  SnapPx: {fmtPts(telemetry.coordinateStages.map((s) => s.snapshotPx))}
+                </Text>
+                <Text style={styles.stageLine}>
+                  UpPx:   {fmtPts(telemetry.coordinateStages.map((s) => s.uprightPx))}
+                </Text>
+                <Text style={styles.stageLine}>
+                  PrevPx: {fmtPts(telemetry.coordinateStages.map((s) => s.previewPx))}
+                </Text>
+                <Text style={styles.stageLine}>
+                  ScrDp:  {fmtPts(telemetry.coordinateStages.map((s) => s.screenDp))}
+                </Text>
+              </>
+            )}
             <Text
               style={[
                 styles.reasonLine,
@@ -131,6 +169,14 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
               {copyStatus || '📋 Copy debug'}
             </Text>
           </TouchableOpacity>
+          {onCopyAlignmentReport && (
+            <TouchableOpacity
+              style={[styles.testBtn, styles.copyBtn]}
+              onPress={handleCopyAlign}
+            >
+              <Text style={styles.testBtnText}>Copy align</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     </View>
@@ -168,6 +214,12 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     lineHeight: 13,
+  },
+  stageLine: {
+    color: '#93C5FD',
+    fontSize: 8.5,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    lineHeight: 11.5,
   },
   reasonLine: {
     fontSize: 10,

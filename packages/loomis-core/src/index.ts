@@ -10,3 +10,5 @@ export * from './paperDetector';
 export * from './mediapipe';
 export * from './imageDecoder';
 export * from './cameraMapping';
+export * from './paperStateMachine';
+export * from './anySubject';

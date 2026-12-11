@@ -2,9 +2,45 @@ import { Point2D, PaperCornerTuple, HomographyMatrix } from './types';
 import { distance } from './geometry';
 
 /**
+ * Standard ISO 216 A4 dimensions in millimeters (210mm x 297mm) & 10mm content margin.
+ */
+export const PAPER_WIDTH_MM = 210;
+export const PAPER_HEIGHT_MM = 297;
+export const PAPER_MARGIN_MM = 10;
+
+/**
  * Standard A4 aspect ratio (ISO 216: 210mm x 297mm = 1 : 1.41421356...)
  */
 export const A4_ASPECT_RATIO = Math.SQRT2; // ~1.4142
+
+export type PaperOrientation = 'portrait' | 'landscape';
+
+/**
+ * Canonical A4 corners in millimeters:
+ * portrait  -> [0,0], [210,0], [210,297], [0,297]
+ * landscape -> [0,0], [297,0], [297,210], [0,210]
+ */
+export function getPaperReferenceCornersMm(
+  orientation: PaperOrientation = 'portrait'
+): PaperCornerTuple {
+  const w = orientation === 'landscape' ? PAPER_HEIGHT_MM : PAPER_WIDTH_MM;
+  const h = orientation === 'landscape' ? PAPER_WIDTH_MM : PAPER_HEIGHT_MM;
+  return [
+    { x: 0, y: 0 },
+    { x: w, y: 0 },
+    { x: w, y: h },
+    { x: 0, y: h },
+  ];
+}
+
+export function getPaperDimensionsMm(orientation: PaperOrientation = 'portrait'): {
+  widthMm: number;
+  heightMm: number;
+} {
+  return orientation === 'landscape'
+    ? { widthMm: PAPER_HEIGHT_MM, heightMm: PAPER_WIDTH_MM }
+    : { widthMm: PAPER_WIDTH_MM, heightMm: PAPER_HEIGHT_MM };
+}
 
 /**
  * Normalized reference corners for A4 paper in portrait mode.
@@ -121,19 +157,83 @@ export function transformPointWithMatrix(m: number[][], p: Point2D): Point2D {
 }
 
 /**
- * Computes the 3x3 Projective Homography mapping 4 source points to 4 destination points.
- * Source points (e.g. A4 canonical plane) -> Destination points (camera view screen space).
+ * 2D similarity normalization (Hartley, 1997): translates centroid to origin
+ * and scales so mean Euclidean distance from origin equals sqrt(2).
+ * Returns the 3x3 normalization transform T and normalized 2D points.
+ */
+export function hartleyNormalizePoints(pts: PaperCornerTuple): {
+  normPts: PaperCornerTuple;
+  T: number[][];
+  Tinv: number[][];
+} {
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < 4; i++) {
+    mx += pts[i].x;
+    my += pts[i].y;
+  }
+  mx /= 4;
+  my /= 4;
+
+  let meanDist = 0;
+  for (let i = 0; i < 4; i++) {
+    const dx = pts[i].x - mx;
+    const dy = pts[i].y - my;
+    meanDist += Math.sqrt(dx * dx + dy * dy);
+  }
+  meanDist /= 4;
+  const s = meanDist > 1e-9 ? Math.SQRT2 / meanDist : 1;
+
+  const T = [
+    [s, 0, -s * mx],
+    [0, s, -s * my],
+    [0, 0, 1],
+  ];
+  const invS = 1 / s;
+  const Tinv = [
+    [invS, 0, mx],
+    [0, invS, my],
+    [0, 0, 1],
+  ];
+  const normPts = pts.map((p) => ({
+    x: (p.x - mx) * s,
+    y: (p.y - my) * s,
+  })) as PaperCornerTuple;
+
+  return { normPts, T, Tinv };
+}
+
+function mul3x3(A: number[][], B: number[][]): number[][] {
+  const C = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      C[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j];
+    }
+  }
+  return C;
+}
+
+/**
+ * Computes the 3x3 Projective Homography mapping 4 source points to 4 destination points
+ * using Hartley-normalized DLT for numerical stability (< 0.5 px corner reprojection error).
  */
 export function computeHomography(
   src: PaperCornerTuple,
   dst: PaperCornerTuple
 ): HomographyMatrix | null {
+  const { normPts: sNorm, T: Ts } = hartleyNormalizePoints(src);
+  const { normPts: dNorm, Tinv: TdInv } = hartleyNormalizePoints(dst);
+
   const A: number[][] = [];
   const b: number[] = [];
 
   for (let i = 0; i < 4; i++) {
-    const { x, y } = src[i];
-    const { x: u, y: v } = dst[i];
+    const { x, y } = sNorm[i];
+    const { x: u, y: v } = dNorm[i];
 
     // u equation
     A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
@@ -147,11 +247,16 @@ export function computeHomography(
   const h = solve8x8(A, b);
   if (!h) return null;
 
-  const matrix = [
+  const Hnorm = [
     [h[0], h[1], h[2]],
     [h[3], h[4], h[5]],
     [h[6], h[7], 1.0],
   ];
+
+  // Denormalize: H = Td^-1 * Hnorm * Ts
+  const rawH = mul3x3(TdInv, mul3x3(Hnorm, Ts));
+  const scaleNorm = Math.abs(rawH[2][2]) > 1e-9 ? rawH[2][2] : 1;
+  const matrix = rawH.map((row) => row.map((v) => v / scaleNorm));
 
   const invMatrix = invert3x3(matrix);
 
@@ -164,6 +269,85 @@ export function computeHomography(
       if (!invMatrix) return p;
       return transformPointWithMatrix(invMatrix, p);
     },
+  };
+}
+
+/**
+ * Computes 4-corner reprojection error in destination pixel (or dp) coordinates.
+ */
+export function computeReprojectionErrorPx(
+  srcCorners: PaperCornerTuple,
+  dstCornersPx: PaperCornerTuple,
+  H: HomographyMatrix
+): {
+  perCornerPx: [number, number, number, number];
+  meanPx: number;
+  maxPx: number;
+} {
+  const errs = srcCorners.map((s, idx) => {
+    const proj = H.transformPoint(s);
+    return distance(proj, dstCornersPx[idx]);
+  }) as [number, number, number, number];
+
+  const maxPx = Math.max(...errs);
+  const meanPx = (errs[0] + errs[1] + errs[2] + errs[3]) / 4;
+  return { perCornerPx: errs, meanPx, maxPx };
+}
+
+export interface PaperMmPlacement {
+  orientation: PaperOrientation;
+  /** Uniform scale around center inside the printable/drawable area (default 1.0) */
+  scale?: number;
+  /** X nudge in millimeters (positive moves right) */
+  nudgeXMm?: number;
+  /** Y nudge in millimeters (positive moves down) */
+  nudgeYMm?: number;
+  /** Artwork width / height aspect ratio (default 0.75 e.g. 3:4 portrait) */
+  artAspect?: number;
+  /** Horizontal flip inside content rect */
+  isFlipped?: boolean;
+  /** Drawable safe margin in millimeters (default 10mm) */
+  marginMm?: number;
+}
+
+/**
+ * Places normalized [0,1]x[0,1] artwork cleanly inside physical A4 paper space in millimeters
+ * (210x297 portrait or 297x210 landscape) with a 10mm margin and mm-space scale & nudge.
+ */
+export function mapNormalizedArtToPaperMm(
+  pt: Point2D,
+  placement: PaperMmPlacement
+): Point2D {
+  const {
+    orientation = 'portrait',
+    scale = 1.0,
+    nudgeXMm = 0,
+    nudgeYMm = 0,
+    artAspect = 0.75,
+    isFlipped = false,
+    marginMm = PAPER_MARGIN_MM,
+  } = placement;
+
+  const { widthMm, heightMm } = getPaperDimensionsMm(orientation);
+  const availW = Math.max(10, widthMm - 2 * marginMm);
+  const availH = Math.max(10, heightMm - 2 * marginMm);
+
+  let fitW = availW;
+  let fitH = fitW / Math.max(0.1, artAspect);
+  if (fitH > availH) {
+    fitH = availH;
+    fitW = fitH * Math.max(0.1, artAspect);
+  }
+
+  const centerX = widthMm / 2 + nudgeXMm;
+  const centerY = heightMm / 2 + nudgeYMm;
+  const scaledW = fitW * scale;
+  const scaledH = fitH * scale;
+
+  const px = isFlipped ? 1 - pt.x : pt.x;
+  return {
+    x: centerX + (px - 0.5) * scaledW,
+    y: centerY + (pt.y - 0.5) * scaledH,
   };
 }
 

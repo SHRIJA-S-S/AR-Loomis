@@ -1,29 +1,38 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import Svg, { Polygon, Line, Circle, Path, G } from 'react-native-svg';
+import Animated, { useAnimatedProps, SharedValue } from 'react-native-reanimated';
 import {
   StepLayer,
   Point2D,
   PaperCornerTuple,
   HomographyMatrix,
-  A4_ASPECT_RATIO,
+  PaperOrientation,
+  getPaperDimensionsMm,
+  mapNormalizedArtToPaperMm,
 } from '@forma/loomis-core';
 import { OverlayColor } from '../services/store';
+
+const AnimatedPolygon = Animated.createAnimatedComponent(Polygon);
 
 interface HomographyPaperOverlayProps {
   layers: StepLayer[];
   homography: HomographyMatrix | null;
   paperCorners: PaperCornerTuple;
+  paperOrientation?: PaperOrientation;
   viewWidth: number;
   viewHeight: number;
   opacity: number;
   overlayColor: OverlayColor;
   isFlipped: boolean;
   showGrid: boolean;
+  showAlignmentPattern?: boolean;
   isLocked: boolean;
   overlayScale?: number;
-  offsetX?: number;
-  offsetY?: number;
+  nudgeXMm?: number;
+  nudgeYMm?: number;
+  artAspect?: number;
+  sharedCornersSV?: SharedValue<number[]>;
 }
 
 const COLOR_MAP: Record<OverlayColor, string> = {
@@ -50,39 +59,35 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
   layers,
   homography,
   paperCorners,
+  paperOrientation = 'portrait',
   viewWidth,
   viewHeight,
   opacity,
   overlayColor,
   isFlipped,
   showGrid,
-  overlayScale = 0.85,
-  offsetX = 0.075,
-  offsetY = 0.175,
+  showAlignmentPattern = false,
+  overlayScale = 0.9,
+  nudgeXMm = 0,
+  nudgeYMm = 0,
+  artAspect = 0.75,
+  sharedCornersSV,
 }) => {
   const activeColor = COLOR_MAP[overlayColor];
+  const { widthMm, heightMm } = getPaperDimensionsMm(paperOrientation);
 
-  // Helper to map normalized paper coordinates [0, 1] x [0, 1] to screen pixels via homography
-  const mapPoint = (p: Point2D): Point2D => {
-    let px = p.x;
-    if (isFlipped) {
-      px = 1 - px;
-    }
-    // Scale and position proportionally in A4 aspect ratio space [0, 1] x [0, 1.4142]
-    const paperX = offsetX + px * overlayScale;
-    const paperY = offsetY + p.y * overlayScale * 1.25;
-
+  // Maps any point in physical A4 paper millimeters (0..widthMm x 0..heightMm) -> screen pixels
+  const mapPaperMm = (mmPt: Point2D): Point2D => {
     if (homography) {
-      const transformed = homography.transformPoint({ x: paperX, y: paperY });
+      const transformed = homography.transformPoint(mmPt);
       return {
         x: transformed.x * viewWidth,
         y: transformed.y * viewHeight,
       };
     }
 
-    // Fallback: bilinear interpolation between paper corners
-    const u = Math.max(0, Math.min(1, paperX));
-    const v = Math.max(0, Math.min(1, paperY / A4_ASPECT_RATIO));
+    const u = Math.max(0, Math.min(1, mmPt.x / widthMm));
+    const v = Math.max(0, Math.min(1, mmPt.y / heightMm));
     const top = {
       x: paperCorners[0].x + u * (paperCorners[1].x - paperCorners[0].x),
       y: paperCorners[0].y + u * (paperCorners[1].y - paperCorners[0].y),
@@ -97,6 +102,28 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
       y: (top.y + v * (bottom.y - top.y)) * viewHeight,
     };
   };
+
+  // Places normalized [0,1]x[0,1] overlay coordinates into paper-mm (10mm margin, mm scale & nudge)
+  const mapPoint = (p: Point2D): Point2D => {
+    const mmPt = mapNormalizedArtToPaperMm(p, {
+      orientation: paperOrientation,
+      scale: overlayScale,
+      nudgeXMm,
+      nudgeYMm,
+      artAspect,
+      isFlipped,
+    });
+    return mapPaperMm(mmPt);
+  };
+
+  const animatedQuadProps = useAnimatedProps(() => {
+    if (!sharedCornersSV || sharedCornersSV.value.length < 8) {
+      return { points: '' };
+    }
+    const c = sharedCornersSV.value;
+    const pts = `${(c[0] * viewWidth).toFixed(1)},${(c[1] * viewHeight).toFixed(1)} ${(c[2] * viewWidth).toFixed(1)},${(c[3] * viewHeight).toFixed(1)} ${(c[4] * viewWidth).toFixed(1)},${(c[5] * viewHeight).toFixed(1)} ${(c[6] * viewWidth).toFixed(1)},${(c[7] * viewHeight).toFixed(1)}`;
+    return { points: pts };
+  }, [viewWidth, viewHeight]);
 
   // Screen coordinates of the 4 paper corners
   const screenCorners = paperCorners.map((c) => ({
@@ -226,6 +253,16 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
       pointerEvents="none"
     >
       <Svg width={viewWidth} height={viewHeight} style={StyleSheet.absoluteFill}>
+        {/* Reanimated UI-thread tracked quad border when Worklet RT mode updates sharedCornersSV */}
+        {sharedCornersSV && (
+          <AnimatedPolygon
+            animatedProps={animatedQuadProps}
+            fill="none"
+            stroke="rgba(34, 197, 94, 0.72)"
+            strokeWidth={2}
+          />
+        )}
+
         {/* Paper bounding wireframe */}
         <Polygon
           points={cornerPolyString}
@@ -234,6 +271,87 @@ export const HomographyPaperOverlay: React.FC<HomographyPaperOverlayProps> = ({
           strokeWidth={2}
           strokeDasharray="6, 6"
         />
+
+        {/* Phase A Alignment Test Pattern: exact A4 border, 10mm edge ticks, center cross & corner brackets */}
+        {showAlignmentPattern && (() => {
+          const mmTL = mapPaperMm({ x: 0, y: 0 });
+          const mmTR = mapPaperMm({ x: widthMm, y: 0 });
+          const mmBR = mapPaperMm({ x: widthMm, y: heightMm });
+          const mmBL = mapPaperMm({ x: 0, y: heightMm });
+          const mmMidTop = mapPaperMm({ x: widthMm / 2, y: 0 });
+          const mmMidBot = mapPaperMm({ x: widthMm / 2, y: heightMm });
+          const mmMidL = mapPaperMm({ x: 0, y: heightMm / 2 });
+          const mmMidR = mapPaperMm({ x: widthMm, y: heightMm / 2 });
+
+          const centerRingPts: Point2D[] = [];
+          for (let i = 0; i <= 24; i++) {
+            const th = (i / 24) * Math.PI * 2;
+            centerRingPts.push(
+              mapPaperMm({ x: widthMm / 2 + 12 * Math.cos(th), y: heightMm / 2 + 12 * Math.sin(th) })
+            );
+          }
+          const centerRingD = centerRingPts
+            .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+            .join(' ');
+
+          const tickElements: React.ReactNode[] = [];
+          for (let x = 10; x < widthMm; x += 10) {
+            const len = x % 50 === 0 ? 9 : 4.5;
+            const t1 = mapPaperMm({ x, y: 0 });
+            const t2 = mapPaperMm({ x, y: len });
+            const b1 = mapPaperMm({ x, y: heightMm });
+            const b2 = mapPaperMm({ x, y: heightMm - len });
+            tickElements.push(
+              <Line key={`tt-${x}`} x1={t1.x} y1={t1.y} x2={t2.x} y2={t2.y} stroke="#22C55E" strokeWidth={x % 50 === 0 ? 1.8 : 1.1} />,
+              <Line key={`bt-${x}`} x1={b1.x} y1={b1.y} x2={b2.x} y2={b2.y} stroke="#22C55E" strokeWidth={x % 50 === 0 ? 1.8 : 1.1} />
+            );
+          }
+          for (let y = 10; y < heightMm; y += 10) {
+            const len = y % 50 === 0 ? 9 : 4.5;
+            const l1 = mapPaperMm({ x: 0, y });
+            const l2 = mapPaperMm({ x: len, y });
+            const r1 = mapPaperMm({ x: widthMm, y });
+            const r2 = mapPaperMm({ x: widthMm - len, y });
+            tickElements.push(
+              <Line key={`lt-${y}`} x1={l1.x} y1={l1.y} x2={l2.x} y2={l2.y} stroke="#22C55E" strokeWidth={y % 50 === 0 ? 1.8 : 1.1} />,
+              <Line key={`rt-${y}`} x1={r1.x} y1={r1.y} x2={r2.x} y2={r2.y} stroke="#22C55E" strokeWidth={y % 50 === 0 ? 1.8 : 1.1} />
+            );
+          }
+
+          return (
+            <G>
+              {/* Exact A4 paper border */}
+              <Polygon
+                points={`${mmTL.x},${mmTL.y} ${mmTR.x},${mmTR.y} ${mmBR.x},${mmBR.y} ${mmBL.x},${mmBL.y}`}
+                fill="none"
+                stroke="#22C55E"
+                strokeWidth={2.5}
+              />
+              {/* 10mm Safe Margin Box */}
+              <Polygon
+                points={(() => {
+                  const m0 = mapPaperMm({ x: 10, y: 10 });
+                  const m1 = mapPaperMm({ x: widthMm - 10, y: 10 });
+                  const m2 = mapPaperMm({ x: widthMm - 10, y: heightMm - 10 });
+                  const m3 = mapPaperMm({ x: 10, y: heightMm - 10 });
+                  return `${m0.x},${m0.y} ${m1.x},${m1.y} ${m2.x},${m2.y} ${m3.x},${m3.y}`;
+                })()}
+                fill="none"
+                stroke="rgba(56, 189, 248, 0.55)"
+                strokeWidth={1.2}
+                strokeDasharray="4, 4"
+              />
+              {/* Diagonals & Center Cross */}
+              <Line x1={mmTL.x} y1={mmTL.y} x2={mmBR.x} y2={mmBR.y} stroke="rgba(34, 197, 94, 0.45)" strokeWidth={1.2} strokeDasharray="4, 4" />
+              <Line x1={mmTR.x} y1={mmTR.y} x2={mmBL.x} y2={mmBL.y} stroke="rgba(34, 197, 94, 0.45)" strokeWidth={1.2} strokeDasharray="4, 4" />
+              <Line x1={mmMidTop.x} y1={mmMidTop.y} x2={mmMidBot.x} y2={mmMidBot.y} stroke="#38BDF8" strokeWidth={1.6} />
+              <Line x1={mmMidL.x} y1={mmMidL.y} x2={mmMidR.x} y2={mmMidR.y} stroke="#38BDF8" strokeWidth={1.6} />
+              <Path d={centerRingD} stroke="#FACC15" strokeWidth={1.6} fill="none" />
+              {/* 10mm Ticks along all 4 physical edges */}
+              {tickElements}
+            </G>
+          );
+        })()}
 
         {/* Paper corner crosshairs */}
         {screenCorners.map((c, idx) => (
