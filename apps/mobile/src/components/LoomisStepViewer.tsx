@@ -176,6 +176,14 @@ export const LoomisStepViewer: React.FC<LoomisStepViewerProps> = ({
           </TouchableOpacity>
         )}
       </View>
+      {currentStepIndex < steps.length - 1 && (
+        <TouchableOpacity
+          onPress={onProceedToAR}
+          style={[styles.navBtn, styles.navBtnPrimary, { flex: 0, width: '100%', marginTop: 8 }]}
+        >
+          <Text style={styles.navBtnPrimaryText}>Proceed to A4 Calibration →</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 };

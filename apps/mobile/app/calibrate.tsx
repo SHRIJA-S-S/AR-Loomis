@@ -250,18 +250,32 @@ export default function CalibrateScreen() {
     setIsDraggingCorner(false);
   };
 
+  const [paperOrientPreset, setPaperOrientPreset] = useState<'portrait' | 'landscape'>(
+    appState.paperOrientation || 'portrait'
+  );
+
   const handleResetToAuto = () => {
-    const autoCorners: PaperCornerTuple = [
-      { x: 0.18, y: 0.20 },
-      { x: 0.82, y: 0.20 },
-      { x: 0.85, y: 0.82 },
-      { x: 0.15, y: 0.82 },
-    ];
+    const nextOrient = paperOrientPreset === 'portrait' ? 'landscape' : 'portrait';
+    setPaperOrientPreset(nextOrient);
+    const autoCorners: PaperCornerTuple =
+      nextOrient === 'portrait'
+        ? [
+            { x: 0.16, y: 0.21 },
+            { x: 0.84, y: 0.21 },
+            { x: 0.86, y: 0.74 },
+            { x: 0.14, y: 0.74 },
+          ]
+        : [
+            { x: 0.10, y: 0.25 },
+            { x: 0.90, y: 0.25 },
+            { x: 0.92, y: 0.65 },
+            { x: 0.08, y: 0.65 },
+          ];
     setCorners(autoCorners);
     setIsManualTapMode(false);
     setAutoFallbackPrompted(false);
     setManualTapIndex(0);
-    setDriftFeedback('Reset to centered A4 paper boundary.');
+    setDriftFeedback(`Reset to centered ${nextOrient} A4 boundary.`);
   };
 
   const handleSimulateSmallShift = () => {
@@ -563,15 +577,17 @@ export default function CalibrateScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.resetBtn} onPress={handleResetToAuto}>
-              <Text style={styles.resetBtnText}>Reset A4</Text>
+              <Text style={styles.resetBtnText} numberOfLines={1}>
+                {paperOrientPreset === 'portrait' ? 'A4 Land' : 'A4 Port'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.testShiftBtn} onPress={handleCopyDebugHistory}>
-              <Text style={styles.testShiftText}>Copy debug</Text>
+              <Text style={styles.testShiftText} numberOfLines={1}>Copy debug</Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.testShiftBtn} onPress={handleSimulateLargeShift}>
-              <Text style={styles.testShiftText}>Shift &gt;5%</Text>
+              <Text style={styles.testShiftText} numberOfLines={1}>Shift &gt;5%</Text>
             </TouchableOpacity>
           </View>
 
@@ -669,35 +685,36 @@ const styles = StyleSheet.create({
   guidePillText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   bannerContainer: {
     position: 'absolute',
-    bottom: 122,
-    left: 16,
-    right: 16,
-    backgroundColor: 'rgba(20, 20, 22, 0.86)',
-    borderRadius: 12,
-    padding: 10,
+    top: 88,
+    left: 14,
+    right: 14,
+    backgroundColor: 'rgba(20, 20, 22, 0.78)',
+    borderRadius: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
   },
-  bannerText: { color: '#FFF', fontSize: 12, textAlign: 'center', lineHeight: 16 },
+  bannerText: { color: '#FFF', fontSize: 11, textAlign: 'center', lineHeight: 15 },
   driftFeedbackText: {
-    color: COLORS.accent,
+    color: '#4ADE80',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: 3,
   },
   bottomDock: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(18, 18, 22, 0.84)',
+    backgroundColor: 'rgba(18, 18, 22, 0.88)',
     paddingHorizontal: 14,
     paddingTop: 10,
-    paddingBottom: 18,
-    gap: 10,
+    paddingBottom: 16,
+    gap: 8,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.1)',
+    borderTopColor: 'rgba(255, 255, 255, 0.12)',
   },
   manualActionsBar: {
     flexDirection: 'row',

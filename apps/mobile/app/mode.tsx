@@ -205,6 +205,48 @@ export default function ModeScreen() {
           />
         </View>
 
+        {/* Guided Step Card (matches Loomis 5-Step rhythm) */}
+        {activeAnyStep && (
+          <View style={styles.anyStepCard}>
+            <View style={styles.anyStepHeader}>
+              <Text style={styles.anyStepTitle}>{activeAnyStep.title}</Text>
+              <View style={styles.anyStepBadge}>
+                <Text style={styles.anyStepBadgeText}>{safeIdx + 1} of 4</Text>
+              </View>
+            </View>
+            <Text style={styles.anyStepDesc}>{activeAnyStep.instruction}</Text>
+            {activeAnyStep.tip ? (
+              <View style={styles.anyTipBox}>
+                <Text style={styles.anyTipText}>💡 {activeAnyStep.tip}</Text>
+              </View>
+            ) : null}
+            <View style={styles.anyNavRow}>
+              <TouchableOpacity
+                style={[styles.anyNavBtn, safeIdx === 0 && styles.anyNavBtnDisabled]}
+                disabled={safeIdx === 0}
+                onPress={() => handleStepChange(Math.max(0, safeIdx - 1))}
+              >
+                <Text style={styles.anyNavBtnText}>Previous</Text>
+              </TouchableOpacity>
+              {safeIdx < 3 ? (
+                <TouchableOpacity
+                  style={[styles.anyNavBtn, styles.anyNavBtnPrimary]}
+                  onPress={() => handleStepChange(Math.min(3, safeIdx + 1))}
+                >
+                  <Text style={styles.anyNavBtnPrimaryText}>Next Step</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.anyNavBtn, styles.anyNavBtnPrimary]}
+                  onPress={() => router.push('/calibrate')}
+                >
+                  <Text style={styles.anyNavBtnPrimaryText}>Open AR Calib →</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        )}
+
         {/* Controls Card: Detail, Contrast, Saliency Clutter Mask, Grid N, Brush Erase */}
         <View style={styles.sliderCard}>
           <View style={styles.sliderHeader}>
@@ -648,6 +690,86 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  anyStepCard: {
+    width: '100%',
+    backgroundColor: COLORS.surface,
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 14,
+  },
+  anyStepHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  anyStepTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+    flex: 1,
+    paddingRight: 8,
+  },
+  anyStepBadge: {
+    backgroundColor: COLORS.accentSubtle,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  anyStepBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.accent,
+  },
+  anyStepDesc: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    lineHeight: 19,
+  },
+  anyTipBox: {
+    marginTop: 8,
+    backgroundColor: COLORS.surfaceSubtle,
+    padding: 8,
+    borderRadius: 8,
+  },
+  anyTipText: {
+    fontSize: 12,
+    color: COLORS.text,
+  },
+  anyNavRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  anyNavBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  anyNavBtnDisabled: {
+    opacity: 0.4,
+  },
+  anyNavBtnPrimary: {
+    backgroundColor: COLORS.text,
+    borderColor: COLORS.text,
+  },
+  anyNavBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  anyNavBtnPrimaryText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFF',
   },
 });
 

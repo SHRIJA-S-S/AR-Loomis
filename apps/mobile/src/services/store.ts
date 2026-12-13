@@ -72,10 +72,10 @@ export interface AppSessionState {
 }
 
 const defaultCorners: PaperCornerTuple = [
-  { x: 0.15, y: 0.18 }, // TL
-  { x: 0.85, y: 0.18 }, // TR
-  { x: 0.88, y: 0.82 }, // BR
-  { x: 0.12, y: 0.82 }, // BL
+  { x: 0.16, y: 0.21 }, // TL
+  { x: 0.84, y: 0.21 }, // TR
+  { x: 0.86, y: 0.74 }, // BR
+  { x: 0.14, y: 0.74 }, // BL
 ];
 
 function createDefaultState(): AppSessionState {

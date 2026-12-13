@@ -49,7 +49,7 @@ export default function HomeScreen() {
       <View style={styles.topBar}>
         <View>
           <Text style={styles.brandTitle}>FORMA</Text>
-          <Text style={styles.brandSubtitle}>Loomis AR Drawing Studio</Text>
+          <Text style={styles.brandSubtitle}>AR Drawing Studio • Face & Any Subject</Text>
         </View>
         <TouchableOpacity
           style={styles.iconBtn}
@@ -63,9 +63,9 @@ export default function HomeScreen() {
       <View style={styles.heroCard}>
         <View style={styles.heroTextContainer}>
           <Text style={styles.heroTag}>START DRAWING</Text>
-          <Text style={styles.heroTitle}>New Portrait Study</Text>
+          <Text style={styles.heroTitle}>New Drawing Study</Text>
           <Text style={styles.heroDesc}>
-            Take or pick a photo. Forma maps Loomis guidelines and locks them to your paper in AR.
+            Trace portraits (Loomis 5-step) or any subject (grid, shapes, Canny, 3-tone) locked to A4 paper.
           </Text>
         </View>
         <TouchableOpacity
@@ -117,7 +117,7 @@ export default function HomeScreen() {
           >
             <Text style={styles.presetIcon}>🏛️</Text>
             <Text style={styles.presetName}>Wide Face</Text>
-            <Text style={styles.presetDetail}>Broad zygomatic arch</Text>
+            <Text style={styles.presetDetail}>Broad jaw & brow</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -293,12 +293,14 @@ const styles = StyleSheet.create({
   },
   presetCard: {
     flex: 1,
+    minHeight: 112,
     backgroundColor: COLORS.surface,
     padding: 14,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   presetCardActive: {
     borderColor: COLORS.accent,

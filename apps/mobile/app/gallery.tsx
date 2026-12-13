@@ -12,6 +12,7 @@ import {
 import { useRouter, useFocusEffect } from 'expo-router';
 import { COLORS } from '../src/theme/colors';
 import { getDrawings, deleteDrawing, SavedDrawing } from '../src/services/db';
+import { updateSession, DrawingMode } from '../src/services/store';
 
 export default function GalleryScreen() {
   const router = useRouter();
@@ -49,6 +50,18 @@ export default function GalleryScreen() {
     }
     await deleteDrawing(id);
     loadDrawings();
+  };
+
+  const handleReopen = (item: SavedDrawing) => {
+    const isAny = item.title.toUpperCase().startsWith('ANY SUBJECT');
+    updateSession({
+      mode: item.mode as DrawingMode,
+      currentStepIndex: item.stepIndex ?? 0,
+      edgeDetail: item.detailLevel ?? 0.5,
+      imageUri: item.imagePath || null,
+      subjectType: isAny ? 'any' : 'face',
+    });
+    router.push('/mode');
   };
 
   return (
@@ -92,12 +105,20 @@ export default function GalleryScreen() {
                 <View style={styles.modeTag}>
                   <Text style={styles.modeTagText}>{item.mode.toUpperCase()}</Text>
                 </View>
-                <TouchableOpacity
-                  style={styles.deleteBtn}
-                  onPress={() => handleDelete(item.id)}
-                >
-                  <Text style={styles.deleteBtnText}>✕ Delete</Text>
-                </TouchableOpacity>
+                <View style={styles.cardActions}>
+                  <TouchableOpacity
+                    style={styles.reopenBtn}
+                    onPress={() => handleReopen(item)}
+                  >
+                    <Text style={styles.reopenBtnText}>Open Study →</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.deleteBtn}
+                    onPress={() => handleDelete(item.id)}
+                  >
+                    <Text style={styles.deleteBtnText}>✕ Delete</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               <Text style={styles.cardTitle}>{item.title}</Text>
@@ -243,6 +264,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.error,
     fontWeight: '600',
+  },
+  cardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reopenBtn: {
+    backgroundColor: COLORS.surfaceSubtle,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  reopenBtnText: {
+    fontSize: 12,
+    color: COLORS.text,
+    fontWeight: '700',
   },
   cardTitle: {
     fontSize: 16,

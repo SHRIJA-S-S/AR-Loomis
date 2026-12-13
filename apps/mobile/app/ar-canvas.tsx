@@ -123,10 +123,10 @@ export default function ARCanvasScreen() {
   useEffect(() => {
     if (Platform.OS === 'web') return;
     if (isFocused) {
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => { });
     }
     return () => {
-      ScreenOrientation.unlockAsync().catch(() => {});
+      ScreenOrientation.unlockAsync().catch(() => { });
     };
   }, [isFocused]);
 
@@ -183,11 +183,11 @@ export default function ARCanvasScreen() {
       const detCorners: PaperCornerTuple | null =
         res.detected && res.corners.length === 8
           ? [
-              { x: res.corners[0], y: res.corners[1] },
-              { x: res.corners[2], y: res.corners[3] },
-              { x: res.corners[4], y: res.corners[5] },
-              { x: res.corners[6], y: res.corners[7] },
-            ]
+            { x: res.corners[0], y: res.corners[1] },
+            { x: res.corners[2], y: res.corners[3] },
+            { x: res.corners[4], y: res.corners[5] },
+            { x: res.corners[6], y: res.corners[7] },
+          ]
           : null;
       if (detCorners) {
         sharedCornersSV.value = res.corners;
@@ -392,9 +392,9 @@ export default function ARCanvasScreen() {
     const step = appState.loomisSteps[currentStepIndex] || appState.loomisSteps[0];
     const edge = appState.decodedImage
       ? extractEdgeLayers(appState.decodedImage, {
-          detail: edgeDetail,
-          strokeColor: activeColorHex,
-        })
+        detail: edgeDetail,
+        strokeColor: activeColorHex,
+      })
       : buildLandmarkOutlineLayers(appState.landmarks, edgeDetail);
     activeLayers = [...step.layers, ...edge];
   }
@@ -464,9 +464,13 @@ export default function ARCanvasScreen() {
   const handleSaveDrawing = async () => {
     try {
       setSaveError(null);
+      const studyLabel =
+        appState.subjectType === 'any'
+          ? `ANY SUBJECT Study (${currentStepIndex + 1}/4)`
+          : `${appState.fixtureName.toUpperCase()} Study (${appState.mode})`;
       const newDrawing = {
         id: `dwg_${Date.now()}`,
-        title: `${appState.fixtureName.toUpperCase()} Study (${appState.mode})`,
+        title: studyLabel,
         mode: appState.mode,
         createdAt: new Date().toISOString(),
         imagePath: appState.imageUri || '',
@@ -845,7 +849,7 @@ export default function ARCanvasScreen() {
 
             <View style={styles.actionRow}>
               <TouchableOpacity style={styles.saveActionBtn} onPress={handleSaveDrawing}>
-                <Text style={styles.saveActionText}>💾 Save Drawing</Text>
+                <Text style={styles.saveActionText} numberOfLines={1}>💾 Save Drawing</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -856,7 +860,7 @@ export default function ARCanvasScreen() {
                 {isTrackingChecking ? (
                   <ActivityIndicator size="small" color="#FFF" />
                 ) : (
-                  <Text style={styles.trackActionText}>⚡ Re-Check Paper</Text>
+                  <Text style={styles.trackActionText} numberOfLines={1}>⚡ Re-Check Paper</Text>
                 )}
               </TouchableOpacity>
 
@@ -865,29 +869,31 @@ export default function ARCanvasScreen() {
                   style={styles.driftTestBtn}
                   onPress={() => router.push('/debug')}
                 >
-                  <Text style={styles.driftTestText}>🔧 Debug</Text>
+                  <Text style={styles.driftTestText} numberOfLines={1}>🔧 Debug</Text>
                 </TouchableOpacity>
               )}
+            </View>
 
+            <View style={[styles.actionRow, { marginTop: 6 }]}>
               <TouchableOpacity
                 style={styles.driftTestBtn}
                 onPress={handleCopyDebugHistory}
               >
-                <Text style={styles.driftTestText}>📋 Copy debug</Text>
+                <Text style={styles.driftTestText} numberOfLines={1}>📋 Copy debug</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.driftTestBtn}
                 onPress={handleCopyAlignmentReport}
               >
-                <Text style={styles.driftTestText}>📐 Align Report</Text>
+                <Text style={styles.driftTestText} numberOfLines={1}>📐 Align Report</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.driftTestBtn}
                 onPress={handleTriggerSimulatedDrift}
               >
-                <Text style={styles.driftTestText}>{isDrifting ? 'Clear' : 'Drift'}</Text>
+                <Text style={styles.driftTestText} numberOfLines={1}>{isDrifting ? 'Clear' : 'Drift'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -983,7 +989,7 @@ const styles = StyleSheet.create({
   fallbackFaceText: { color: '#FEF3C7', fontSize: 10.5, fontWeight: '700', textAlign: 'center' },
   saveToast: {
     position: 'absolute',
-    top: 100,
+    bottom: 350,
     alignSelf: 'center',
     backgroundColor: '#2E7D32',
     paddingVertical: 8,

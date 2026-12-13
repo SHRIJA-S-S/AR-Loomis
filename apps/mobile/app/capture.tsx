@@ -329,6 +329,37 @@ export default function CaptureScreen() {
     setQualityStatus(validateFaceQuality(1, 0.60, 0.40));
   };
 
+  const handleUseAnySample = () => {
+    const w = 120;
+    const h = 160;
+    const d = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Still-life geometric cylinder + shaded sphere on soft studio backdrop
+        const sphereDist = Math.hypot(x - 66, y - 98);
+        const boxHit = x >= 24 && x <= 56 && y >= 54 && y <= 128;
+        let v = 232 - Math.round((y / h) * 18);
+        if (sphereDist < 28) {
+          const nx = (x - 66) / 28;
+          const ny = (y - 98) / 28;
+          v = Math.max(48, Math.min(242, Math.round(165 - nx * 70 - ny * 45)));
+        } else if (boxHit) {
+          v = x < 40 ? 115 : 155;
+        }
+        const idx = (y * w + x) * 4;
+        d[idx] = v;
+        d[idx + 1] = v;
+        d[idx + 2] = v;
+        d[idx + 3] = 255;
+      }
+    }
+    setSelectedImage(null);
+    setPermissionBlocked(false);
+    const img: ImageDataLike = { data: d, width: w, height: h };
+    setLastDecodedImage(img);
+    buildAnySubjectFromDecoded(null, img);
+  };
+
   const handleSimulateQualityError = (type: 'DARK_PHOTO' | 'NO_FACE' | 'MULTI_FACE') => {
     const localSimUri = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     if (type === 'DARK_PHOTO') {
@@ -366,43 +397,54 @@ export default function CaptureScreen() {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Top Bar */}
-      <View style={styles.topBar}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <Text style={styles.backBtnText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.screenTitle}>Select Portrait</Text>
-        <View style={{ width: 50 }} />
-      </View>
+    <View style={styles.container}>
+      <ScrollView style={styles.scrollArea} contentContainerStyle={styles.content}>
+        {/* Top Bar */}
+        <View style={styles.topBar}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+            <Text style={styles.backBtnText}>← Back</Text>
+          </TouchableOpacity>
+          <Text style={styles.screenTitle}>
+            {subjectType === 'any' ? 'Select Subject' : 'Select Portrait'}
+          </Text>
+          <View style={{ width: 50 }} />
+        </View>
 
-      {/* One-Line Consent Notice (First Photo Upload) */}
-      {showConsent && (
-        <ConsentNoticeBanner onAcknowledge={handleConsentAcknowledge} />
-      )}
-
-      {/* Phase C: Face (Loomis) vs Any Subject Toggle */}
-      <SubjectTypeSelector subjectType={subjectType} onSelect={handleSelectSubjectType} />
-
-      {/* Preview Card */}
-      <View style={styles.previewContainer}>
-        {selectedImage ? (
-          <Image
-            source={{ uri: selectedImage }}
-            style={styles.previewImage}
-            resizeMode="cover"
-          />
-        ) : (
-          <View style={styles.placeholderBox}>
-            <Text style={styles.placeholderIcon}>👤</Text>
-            <Text style={styles.placeholderTitle}>
-              Using '{activeFixture}' Calibrated Portrait
-            </Text>
-            <Text style={styles.placeholderSub}>
-              Take a photo or choose an image below to analyze a custom subject
-            </Text>
-          </View>
+        {/* One-Line Consent Notice (First Photo Upload) */}
+        {showConsent && (
+          <ConsentNoticeBanner onAcknowledge={handleConsentAcknowledge} />
         )}
+
+        {/* Phase C: Face (Loomis) vs Any Subject Toggle */}
+        <SubjectTypeSelector subjectType={subjectType} onSelect={handleSelectSubjectType} />
+
+        {/* Preview Card */}
+        <View style={styles.previewContainer}>
+          {selectedImage ? (
+            <Image
+              source={{ uri: selectedImage }}
+              style={styles.previewImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.placeholderBox}>
+              <Text style={styles.placeholderIcon}>
+                {subjectType === 'any' ? '🪴' : '👤'}
+              </Text>
+              <Text style={styles.placeholderTitle}>
+                {subjectType === 'any'
+                  ? appState.anySubjectSteps.length > 0
+                    ? 'Still-Life Sample Study Ready'
+                    : 'Ready for Any Subject'
+                  : `Using '${activeFixture}' Calibrated Portrait`}
+              </Text>
+              <Text style={styles.placeholderSub}>
+                {subjectType === 'any'
+                  ? 'Tap "Sample Still Life" below or choose any object, pet, or scene photo'
+                  : 'Take a photo or choose an image below to analyze a custom subject'}
+              </Text>
+            </View>
+          )}
 
         {isProcessing && (
           <View style={styles.processingOverlay}>
@@ -476,36 +518,52 @@ export default function CaptureScreen() {
 
       {/* Calibrated Presets */}
       <View style={styles.presetsSection}>
-        <Text style={styles.presetLabel}>Or pick a reference face fixture:</Text>
-        <View style={styles.presetRow}>
-          <TouchableOpacity
-            style={[
-              styles.presetChip,
-              activeFixture === 'frontal' && styles.presetChipActive,
-            ]}
-            onPress={() => handleUsePreset('frontal')}
-          >
-            <Text style={styles.presetChipText}>Frontal (Default)</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.presetChip,
-              activeFixture === 'slight_tilt' && styles.presetChipActive,
-            ]}
-            onPress={() => handleUsePreset('slight_tilt')}
-          >
-            <Text style={styles.presetChipText}>Slight Tilt</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.presetChip,
-              activeFixture === 'wide_face' && styles.presetChipActive,
-            ]}
-            onPress={() => handleUsePreset('wide_face')}
-          >
-            <Text style={styles.presetChipText}>Wide Face</Text>
-          </TouchableOpacity>
-        </View>
+        <Text style={styles.presetLabel}>
+          {subjectType === 'any' ? 'Or try a ready-made study:' : 'Or pick a reference face fixture:'}
+        </Text>
+        {subjectType === 'any' ? (
+          <View style={styles.presetRow}>
+            <TouchableOpacity
+              style={[
+                styles.presetChip,
+                !selectedImage && appState.anySubjectSteps.length > 0 && styles.presetChipActive,
+              ]}
+              onPress={handleUseAnySample}
+            >
+              <Text style={styles.presetChipText}>🪴 Sample Still Life</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.presetRow}>
+            <TouchableOpacity
+              style={[
+                styles.presetChip,
+                activeFixture === 'frontal' && styles.presetChipActive,
+              ]}
+              onPress={() => handleUsePreset('frontal')}
+            >
+              <Text style={styles.presetChipText}>Frontal (Default)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.presetChip,
+                activeFixture === 'slight_tilt' && styles.presetChipActive,
+              ]}
+              onPress={() => handleUsePreset('slight_tilt')}
+            >
+              <Text style={styles.presetChipText}>Slight Tilt</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.presetChip,
+                activeFixture === 'wide_face' && styles.presetChipActive,
+              ]}
+              onPress={() => handleUsePreset('wide_face')}
+            >
+              <Text style={styles.presetChipText}>Wide Face</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       {/* Quality Check Simulation Bar (For immediate verification) */}
@@ -533,7 +591,9 @@ export default function CaptureScreen() {
         </View>
       </View>
 
-      {/* Proceed Button */}
+      </ScrollView>
+
+      {/* Docked Proceed Button */}
       <View style={styles.bottomBar}>
         <TouchableOpacity
           style={[
@@ -546,7 +606,7 @@ export default function CaptureScreen() {
           <Text style={styles.proceedBtnText}>Next: Select Mode →</Text>
         </TouchableOpacity>
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -555,10 +615,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  scrollArea: {
+    flex: 1,
+  },
   content: {
     paddingHorizontal: 20,
     paddingTop: 50,
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
   topBar: {
     flexDirection: 'row',
@@ -774,7 +837,11 @@ const styles = StyleSheet.create({
     color: COLORS.text,
   },
   bottomBar: {
-    marginTop: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    backgroundColor: COLORS.background,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
   },
   proceedBtn: {
     height: 54,
