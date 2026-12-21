@@ -1097,10 +1097,10 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    borderWidth: 2,
-    borderColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.45)',
   },
-  colorCircleActive: { borderColor: '#FFF', transform: [{ scale: 1.15 }] },
+  colorCircleActive: { borderWidth: 2.5, borderColor: '#FFF', transform: [{ scale: 1.15 }] },
   toggleRow: { flexDirection: 'row', gap: 6 },
   toggleBtn: {
     flex: 1,

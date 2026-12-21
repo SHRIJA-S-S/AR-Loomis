@@ -265,7 +265,7 @@ export default function ModeScreen() {
                 style={[styles.sliderStep, Math.abs(edgeDetail - it.val) < 0.1 && styles.sliderStepActive]}
                 onPress={() => handleDetailChange(it.val)}
               >
-                <Text style={styles.sliderStepText}>{it.lbl}</Text>
+                <Text style={[styles.sliderStepText, Math.abs(edgeDetail - it.val) < 0.1 && styles.sliderStepTextActive]}>{it.lbl}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -284,7 +284,7 @@ export default function ModeScreen() {
                   updateSession({ anySubjectContrast: cVal });
                 }}
               >
-                <Text style={styles.sliderStepText}>{cVal}x</Text>
+                <Text style={[styles.sliderStepText, Math.abs(contrast - cVal) < 0.1 && styles.sliderStepTextActive]}>{cVal}x</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -303,7 +303,7 @@ export default function ModeScreen() {
                   updateSession({ anySubjectSaliency: sIt.val });
                 }}
               >
-                <Text style={styles.sliderStepText}>{sIt.lbl}</Text>
+                <Text style={[styles.sliderStepText, Math.abs(saliency - sIt.val) < 0.15 && styles.sliderStepTextActive]}>{sIt.lbl}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -318,7 +318,7 @@ export default function ModeScreen() {
                   updateSession({ anySubjectGridSize: n });
                 }}
               >
-                <Text style={styles.sliderStepText}>{n}×{n}</Text>
+                <Text style={[styles.sliderStepText, gridDivisions === n && styles.sliderStepTextActive]}>{n}×{n}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -328,7 +328,7 @@ export default function ModeScreen() {
               style={[styles.sliderStep, brushEraseActive && styles.sliderStepActive]}
               onPress={() => setBrushEraseActive(!brushEraseActive)}
             >
-              <Text style={styles.sliderStepText}>
+              <Text style={[styles.sliderStepText, brushEraseActive && styles.sliderStepTextActive]}>
                 {brushEraseActive ? '✏️ Brush ON (Drag)' : '✏️ Brush Erase'}
               </Text>
             </TouchableOpacity>
@@ -455,25 +455,25 @@ export default function ModeScreen() {
                 style={[styles.sliderStep, edgeDetail <= 0.1 && styles.sliderStepActive]}
                 onPress={() => handleDetailChange(0.0)}
               >
-                <Text style={styles.sliderStepText}>Simple</Text>
+                <Text style={[styles.sliderStepText, edgeDetail <= 0.1 && styles.sliderStepTextActive]}>Simple</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.sliderStep, edgeDetail > 0.1 && edgeDetail <= 0.4 && styles.sliderStepActive]}
                 onPress={() => handleDetailChange(0.35)}
               >
-                <Text style={styles.sliderStepText}>Low</Text>
+                <Text style={[styles.sliderStepText, edgeDetail > 0.1 && edgeDetail <= 0.4 && styles.sliderStepTextActive]}>Low</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.sliderStep, edgeDetail > 0.4 && edgeDetail <= 0.7 && styles.sliderStepActive]}
                 onPress={() => handleDetailChange(0.55)}
               >
-                <Text style={styles.sliderStepText}>Medium</Text>
+                <Text style={[styles.sliderStepText, edgeDetail > 0.4 && edgeDetail <= 0.7 && styles.sliderStepTextActive]}>Medium</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.sliderStep, edgeDetail > 0.7 && styles.sliderStepActive]}
                 onPress={() => handleDetailChange(1.0)}
               >
-                <Text style={styles.sliderStepText}>Detailed</Text>
+                <Text style={[styles.sliderStepText, edgeDetail > 0.7 && styles.sliderStepTextActive]}>Detailed</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -655,6 +655,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: COLORS.text,
+  },
+  sliderStepTextActive: {
+    color: '#FFF',
+    fontWeight: '700',
   },
   previewBox: {
     borderRadius: 16,

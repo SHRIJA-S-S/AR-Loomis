@@ -174,6 +174,33 @@ export function setPortraitFixture(fixture: FixtureName): void {
   });
 }
 
+export function createSampleStillLifeImage(): ImageDataLike {
+  const w = 120;
+  const h = 160;
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Still-life geometric cylinder + shaded sphere on soft studio backdrop
+      const sphereDist = Math.hypot(x - 66, y - 98);
+      const boxHit = x >= 24 && x <= 56 && y >= 54 && y <= 128;
+      let v = 232 - Math.round((y / h) * 18);
+      if (sphereDist < 28) {
+        const nx = (x - 66) / 28;
+        const ny = (y - 98) / 28;
+        v = Math.max(48, Math.min(242, Math.round(165 - nx * 70 - ny * 45)));
+      } else if (boxHit) {
+        v = x < 40 ? 115 : 155;
+      }
+      const idx = (y * w + x) * 4;
+      d[idx] = v;
+      d[idx + 1] = v;
+      d[idx + 2] = v;
+      d[idx + 3] = 255;
+    }
+  }
+  return { data: d, width: w, height: h };
+}
+
 export function rebuildAnySubjectStepsFromState(image?: ImageDataLike): Step[] {
   const src = image || appState.decodedImage;
   if (!src) return [];

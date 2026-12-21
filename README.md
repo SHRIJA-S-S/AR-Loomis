@@ -1,29 +1,25 @@
-# Forma — Loomis AR Drawing Assistant
+# Forma — AR Drawing Assistant (Loomis & Any Subject)
 
-**Forma** is an on-device portrait drawing assistant for Android (built with Expo SDK 58 / `58.1.1`, React Native `0.88.1`, and TypeScript) based on the classical head construction method of American illustrator Andrew Loomis (1892–1959).
-
-Forma maps facial anatomy to Loomis's 5-step structural spheres, planar side cuts, facial crosses, harmonic thirds, and jaw contours. Using live camera perspective calibration, guidelines and edge contours are locked to physical A4 paper on the artist's desk via homography.
+**Forma** is an offline, on-device drawing assistant for Android (Expo SDK 58 / `58.1.1`, React Native `0.88.1`, TypeScript) supporting **Face (Andrew Loomis 5-step)** portraits and **Any Subject** tracing (N×N grid, simplified block-in shapes, Canny contours, 3-tone value map). Using live A4 paper homography calibration, guidelines lock cleanly to physical A4 paper on the artist's desk.
 
 > **CRITICAL ARCHITECTURAL FACT**:
-> **Overlay lines appear strictly on the PHONE SCREEN over the live camera view, never on the physical paper.** The artist mounts their phone on a tripod or stand (25–35 cm above their desk) and sketches on real paper while referencing the phone display.
+> **Overlay lines appear strictly on the PHONE SCREEN over the live camera view, never on the physical paper.** Mount your phone 25–35 cm directly above your desk A4 sheet and sketch on paper while referencing the phone display.
 
-> **Privacy Guarantee**: Forma is 100% offline. Zero backend, zero telemetry, zero network requests. All facial landmarks, homography calculations, and drawings remain entirely on your device.
+> **Privacy Guarantee**: Forma is 100% offline. Zero backend, zero analytics, zero network requests. Facial landmarks, contours, homography calculations, SQLite metadata, and saved images remain on your device.
 
 ---
 
-## Acceptance Criteria & Verification Status
+## Working / Not Working / Unverified Status
 
-| Feature / Criteria | Status | Verification Method |
+| Area | Status | Notes / Evidence |
 |---|---|---|
-| **Android SDK 58 + Release APK (`targetSdkVersion=36`)** | **Verified (Build & Manifest)** | `apps/mobile/android/app/build/outputs/apk/release/app-release.apk` (`48,091,037` bytes); proven via `aapt dump badging` (`targetSdkVersion:'36'`, `compileSdkVersion='36'`) & merged `AndroidManifest.xml`. Installing & launching on phone hardware is **unverified**. |
-| **App launches, `expo-doctor`, TypeScript & web flow walkthrough** | **Verified (Web / Headless Edge)** | `npx expo-doctor` passed (`20/20`); `tsc --noEmit` 0 errors; `verify-app.js` walked Splash -> Login -> Home -> Capture -> Mode -> Calibrate -> AR Canvas -> Gallery -> Settings -> Wipe with 0 page/console errors and 0 external requests. |
-| **loomis-core tests pass (`>=90%` geometry coverage)** | **Verified** | **13 suites, 73/73 unit tests passing** (`100%` lines `geometry.ts`, `98.78%` `homography.ts`, `91.97%` `steps.ts`, `100%` `edge.ts`, `89.77%` `paperDetector.ts`). |
-| **Offline MediaPipe Face Landmarker (`detectorType=mediapipe`)** | **Verified in Edge WASM / Unverified on phone** | Verified offline WASM + `face_landmarker.task` execution on test portrait canvas (`detectorType="mediapipe"`, 478 landmarks in 114ms, 0 HTTP requests). WebView execution on physical Android phone is **unverified**. |
-| **Synthetic 10-portrait diversity & Canny comparison** | **Verified (SYNTHETIC ONLY)** | Evaluated on synthetic fixtures in `docs/eval/` (clearly labeled `SYNTHETIC`). Add consented real photos to `docs/eval/samples/` and run `node scripts/eval-real-samples.js`. |
-| **Paper AR detection (dark desk, light desk, shadows, A4 +/-15%)** | **Verified in logic & web / Unverified on phone camera** | `cameraMapping.ts` & `PixelPaperDetector` verified via Jest tests + Calibration/AR Canvas debug view (`97%` conf dark desk / `95%` conf light desk). Live Android `CameraView` snapshot stream is **unverified on physical hardware**. |
-| **Manual 4-tap fallback + fixed homography lock** | **Verified in web UI / Unverified on touch phone** | Auto-prompts Manual 4-Tap after ~3s of auto-detect failure, includes 2.5x magnifier loupe, holds homography fixed (`isLocked=true`) and ignores `<0.72` confidence frames. |
-| **SQLite + file persistence & "Delete all my data"** | **Verified on web / Unverified on Android APK** | Verified save -> Gallery card -> Wipe -> empty Gallery in `verify-app.js`; native `expo-sqlite` + Android file persistence requires real device run. |
-| **Zero network requests** | **Verified (Web & MediaPipe bundle)** | Verified via Puppeteer request interception (`0` external requests during MediaPipe init + full app walkthrough). |
+| **Core Geometry, Homography, State Machine, Any Subject** | **Working (Verified)** | `packages/loomis-core`: **15 suites, 83/83 Jest unit tests** passing (Hartley DLT `<0.5 px`, 4-stage coordinate pipeline, paper AR state machine, 4-step Any Subject pipeline). |
+| **TypeScript & Web Export + Full UI Flow** | **Working (Verified in Headless Edge)** | `tsc --noEmit` exits `0`; `npx expo export --platform web --clear` + `verify-app.js` walks Splash -> Login -> Home -> Capture -> Mode -> Calibrate -> AR Canvas -> Save -> Gallery -> Open Study -> Settings -> Diagnostics -> Wipe with `0` page errors and `0` external requests. |
+| **Offline MediaPipe Face Landmarker (`detectorType=mediapipe`)** | **Verified in Edge WASM / Unverified on phone** | Bundled local WASM + `face_landmarker.task` verified offline (`bridge=ready`, 0 HTTP requests). WebView latency on physical Android hardware is **UNVERIFIED**. |
+| **Synthetic Portrait & Edge Evaluations** | **SYNTHETIC ONLY** | Evaluated on synthetic fixtures in `docs/eval/`. Add real consented photos to `docs/eval/samples/` and run `node scripts/eval-real-samples.js`. |
+| **Standalone Release & Dev Client APKs (`targetSdkVersion=36`)** | **Built / Unverified on phone** | Standalone `app-release.apk` (`51,222,966` B, `arm64-v8a`) freshly compiled with JDK 17 + latest UI/JS + `react-native-vision-camera` v4 + `vision-camera-resize-plugin` + `react-native-worklets-core`; `aapt2` & merged manifest prove `targetSdkVersion='36'`, `compileSdkVersion='36'`. Dev Client `app-debug.apk` (`105,789,438` B) also built. Phone runtime (`>= 15 fps`, `< 100 ms` lag) is **UNVERIFIED**. |
+| **Live Paper Tracking, Gripper Calibration, SQLite File Persistence** | **Unverified on physical phone** | Tested on web simulation (`Dark Desk` 97%, `Light Desk` 95%). Physical A4 sheet (portrait & landscape), `LOCKED` drift alert, `LOST` hand-occlusion, and Android `expo-sqlite` reload require a phone run (`docs/PHONE_TEST.md`). |
+| **`expo-doctor` Check** | **19/20** | 7 upstream SDK 58 patch bumps remain locked intentionally to preserve verified Android Gradle / VisionCamera compatibility. |
 
 ---
 
@@ -31,92 +27,83 @@ Forma maps facial anatomy to Loomis's 5-step structural spheres, planar side cut
 
 ```
 AR_Loomis/
-├── package.json              # Monorepo workspaces: ["packages/*", "apps/*"]
-├── README.md                 # Single source of truth & setup guide
+├── package.json              # Workspaces: ["packages/*", "apps/*"]
+├── STATUS.md                 # Concise live verification & blocker log (<= 40 lines)
 ├── docs/
-│   ├── ASSUMPTIONS.md        # Technical and domain assumptions
-│   └── eval/                 # 10 diverse portrait evaluations (Item 10)
+│   ├── ASSUMPTIONS.md        # Optical, paper-diagonal drift & geometry assumptions
+│   ├── COORDINATES.md        # 4-stage pipeline: snapshot -> upright -> preview -> dp + mm DLT
+│   ├── PHONE_TEST.md         # Step-by-step physical phone alignment & telemetry checklist
+│   └── eval/                 # Synthetic portrait & Canny edge evaluations + samples/
 ├── packages/
 │   └── loomis-core/          # Pure TypeScript (Zero React, zero DOM)
 │       ├── src/
-│       │   ├── types.ts          # Step, StepLayer, Point2D, Landmarks, Interfaces
-│       │   ├── geometry.ts       # Circle fitting, rotations, intersections, projections
-│       │   ├── homography.ts     # 8-DOF DLT solver, diagonal drift calculation
-│       │   ├── steps.ts          # buildLoomisSteps() (Canonical Steps 1–5)
-│       │   ├── edge.ts           # Canny Edge Detector (Gaussian blur, NMS thinning, hysteresis)
-│       │   ├── paperDetector.ts  # PixelPaperDetector (portrait/landscape A4) & PaperTrackingFilter
-│       │   ├── quality.ts        # Face count, brightness, and contrast validation
-│       │   ├── detectors.ts      # MediaPipe primary detector & YCbCr labeled fallback
-│       │   └── fixtures/         # Frontal, slight_tilt, wide_face fixtures
-│       └── src/__tests__/        # 12 Jest suites (68 unit tests, >=90% geometry coverage)
+│       │   ├── geometry.ts           # Skull circle fitting, rotations, jaw clamping
+│       │   ├── homography.ts         # Hartley-normalized DLT solver, paper-mm transforms, drift
+│       │   ├── cameraMapping.ts      # Portrait/mirror unrotation & aspect-fill crop mapping
+│       │   ├── paperDetector.ts      # Multi-strategy grayscale quad detector (portrait/landscape A4)
+│       │   ├── paperStateMachine.ts  # SCANNING -> CANDIDATE -> TRACKING <-> LOCKED -> LOST
+│       │   ├── steps.ts              # Canonical 5-step Loomis builder
+│       │   ├── anySubject.ts         # 4-step Any Subject pipeline (Grid, Shapes, Canny, 3-Tone + erase)
+│       │   ├── edge.ts               # Gaussian + Canny + NMS thinning + hysteresis
+│       │   ├── detectors.ts          # MediaPipe primary detector & labeled YCbCr fallback
+│       │   └── quality.ts            # Exposure, contrast & face count validation
+│       └── src/__tests__/            # 15 Jest suites (83 tests)
 └── apps/
     └── mobile/               # Expo Router (Expo SDK 58 / React Native 0.88.1 / TypeScript)
         ├── app/
-        │   ├── _layout.tsx       # Root provider & warm off-white palette
-        │   ├── index.tsx         # Splash screen with geometric Loomis mark
-        │   ├── login.tsx         # Guest-only login (offline privacy notice)
-        │   ├── home.tsx          # Studio dashboard & fixture presets
-        │   ├── capture.tsx       # Photo capture, crop, face quality check & consent
-        │   ├── mode.tsx          # Loomis 5-step, Canny detail slider, Combined mode
-        │   ├── calibrate.tsx     # A4 paper corner calibration & manual 4-tap fallback
-        │   ├── ar-canvas.tsx     # Live AR canvas (CameraView, homography, keep-awake, tripod tip)
-        │   ├── gallery.tsx       # Saved sketches gallery (metadata in SQLite, images on disk)
-        │   └── settings.tsx      # Privacy statement & "Delete all my data" action
-        ├── src/
-        │   ├── components/       # HomographyPaperOverlay, SvgStepOverlay, DriftAlertBanner
-        │   ├── services/         # db.ts (SQLite metadata + disk files), store.ts, faceMeshDetector.ts
-        │   └── theme/            # Warm off-white (#F7F4EE), charcoal (#222224), terracotta (#D96B43)
-        └── metro.config.js       # Monorepo Metro bundler configuration
+        │   ├── index.tsx, login.tsx, home.tsx
+        │   ├── capture.tsx           # Face (Loomis) / Any Subject switch, consent, presets & still-life sample
+        │   ├── mode.tsx              # Loomis 5-step / Edge / Combined / Any Subject studio
+        │   ├── calibrate.tsx         # A4 Paper corners (portrait/landscape), 4-tap magnifier, debug panel
+        │   ├── ar-canvas.tsx         # VisionCamera/Slow mode, Lock/Follow, alignment pattern, HUD & save
+        │   ├── gallery.tsx           # SQLite metadata + local image files + Reopen Study
+        │   ├── settings.tsx          # Offline privacy guarantees + Wipe Data
+        │   ├── diagnostics.tsx       # In-app Self-Test, phone test checklist, <=40-line Copy report
+        │   └── debug.tsx             # Dev-only landmark & homography inspector
+        └── src/
+            ├── theme/                # Centralized colors, spacing & typography tokens
+            ├── components/           # HomographyPaperOverlay, PaperDebugOverlay, SvgStepOverlay, UI atoms
+            └── services/             # db.ts, store.ts, faceMeshDetector.ts, paperScanner.ts, diagnosticsRunner.ts
 ```
 
 ---
 
-## Andrew Loomis 5-Step Head Construction
+## Quickstart & Run Instructions
 
-1. **Step 1 — Cranium Sphere**: A ball representing the primary mass of the skull. The brow line serves as the equator, and the sphere rests at the base of the nose.
-2. **Step 2 — Side Plane Cuts**: Flattening the spherical cranium at ~1/6th width on each side to establish the flat temple planes.
-3. **Step 3 — Center Line & Brow Line**: The facial cross. Sagittal symmetry line (top of skull to chin) crossed by the brow line equator wrapping around the sphere.
-4. **Step 4 — Harmonic Thirds**: Proportional division of the face into three equal parts: Hairline to Brow = Brow to Nose Base = Nose Base to Chin.
-5. **Step 5 — Jaw & Cheekbones**: Dropping jaw planes from the zygomatic arches down through the gonial angles into the chin box, clamped to avoid neck spillover.
-
----
-
-## Quickstart & Launch Instructions
-
-### Prerequisites
-- Node.js >= 18 (Tested on Node v24.18.0)
-- npm >= 9 (Tested on npm 11.16.0)
-
-### 1. Run Unit Tests & Geometry Coverage
+### 1. Run Unit Tests & TypeScript Check
 ```bash
-# Run 73 unit tests across 13 test suites with coverage reporting
-npm run test:coverage --workspace=packages/loomis-core
+npm test --workspace=packages/loomis-core
+npx tsc --noEmit --project apps/mobile/tsconfig.json
 ```
 
-### 2. How to Run on Your Phone (Expo Go)
-1. Ensure your phone (with **Expo Go** installed for SDK 58) and PC are on the same Wi-Fi network (or connect via USB with `adb reverse tcp:8081 tcp:8081`).
-2. Start Expo from `apps/mobile`:
+### 2. How to Run on Your Phone
+
+#### Option A: Standalone Release APK (Recommended — Works Offline Without Metro)
+Copy and install the freshly compiled standalone `arm64-v8a` APK (`targetSdkVersion=36`) onto your Android phone:
+```bash
+adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+```
+Or copy `apps/mobile/android/app/build/outputs/apk/release/app-release.apk` to your phone storage and tap to install.
+
+#### Option B: Dev Client APK + Live Metro Reload (`app-debug.apk`)
+1. Install the Dev Client APK:
+   ```bash
+   adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+   ```
+2. Start Metro on your PC (same Wi-Fi network as your phone, or `adb reverse tcp:8081 tcp:8081`):
    ```bash
    cd apps/mobile
-   npx expo start --lan
+   npx expo start --dev-client --lan
    ```
-3. Scan the QR code with Expo Go on Android.
-4. Or install the built `targetSdkVersion=36` arm64 release APK directly via USB (`adb devices` -> `adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk`).
-5. Mount your phone 25–35 cm above a flat white A4 sheet (dark or light desk). Tap **`🐞`** on `Calibrate` or `AR Canvas` to inspect snapshot size/orientation, detected quad, per-stage timing, and exact failure reason (`frame too dark`, `no contrast`, `bad ratio`, `no 4-corner contour`), or use **Manual 4-Tap** with corner drag handles if lighting prevents auto-lock.
+3. Launch **Forma** on your phone, connect to the Metro server, and follow [`docs/PHONE_TEST.md`](docs/PHONE_TEST.md).
 
-### 3. Camera Frame Architecture & Vision-Camera Plan
-- Currently `calibrate.tsx` and `ar-canvas.tsx` throttle low-res `takePictureAsync` snapshots (~2–3 fps), downscale to `<= 360px` via `expo-image-manipulator`, and map landscape sensor coordinates to portrait preview (`cameraMapping.ts`) so Expo Go works with zero custom native modules.
-- If `takePictureAsync` exceeds 150 ms per frame on your phone, migrate the frame loop in a Custom Dev Client / release build to **`react-native-vision-camera`** with a synchronous JSI Worklet frame processor reading Y-plane luma directly without JPEG encoding.
+#### Option C: Expo Go (`Slow mode` snapshot fallback)
+```bash
+cd apps/mobile
+npx expo start --lan
+```
+Scan the QR code in Expo Go (SDK 58).
 
----
-
-## Zero-Network Privacy Verification
-
-To verify that Forma makes zero network requests:
-1. **Network Inspector (Chrome DevTools / Flipper / Charles Proxy)**:
-   - Launch app via `npx expo start --web`.
-   - Open Network tab in Developer Tools.
-   - Pick/capture a portrait photo, run face detection, calibrate paper, and launch AR view.
-   - Filter by Fetch/XHR/WS: Verify that **zero external HTTP/WebSocket requests** are dispatched.
-2. **Codebase Grep**:
-   - Grep for `fetch(`, `axios`, `XMLHttpRequest`, `WebSocket`, or external telemetry SDKs: 0 occurrences found outside standard Metro hot-reloader.
+### 3. Verify Zero Network Requests
+- **Web Walkthrough:** Run `node verify-app.js` against `node serve-dist.js` (`Puppeteer` intercepts every request and fails if any non-localhost network call occurs).
+- **DevTools:** Open `Settings > Diagnostics` or run `npx expo start --web` and inspect the Network tab — `0` external Fetch/XHR/WebSocket calls.

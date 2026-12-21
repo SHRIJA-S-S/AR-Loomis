@@ -10,9 +10,18 @@ import {
   Platform,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
+import { FixtureName } from '@forma/loomis-core';
 import { COLORS } from '../src/theme/colors';
 import { getDrawings, deleteDrawing, SavedDrawing } from '../src/services/db';
-import { updateSession, DrawingMode } from '../src/services/store';
+import {
+  updateSession,
+  setPortraitFixture,
+  rebuildAnySubjectStepsFromState,
+  createSampleStillLifeImage,
+  appState,
+  DrawingMode,
+  OverlayColor,
+} from '../src/services/store';
 
 export default function GalleryScreen() {
   const router = useRouter();
@@ -53,14 +62,49 @@ export default function GalleryScreen() {
   };
 
   const handleReopen = (item: SavedDrawing) => {
-    const isAny = item.title.toUpperCase().startsWith('ANY SUBJECT');
-    updateSession({
-      mode: item.mode as DrawingMode,
-      currentStepIndex: item.stepIndex ?? 0,
-      edgeDetail: item.detailLevel ?? 0.5,
-      imageUri: item.imagePath || null,
-      subjectType: isAny ? 'any' : 'face',
-    });
+    const upperTitle = item.title.toUpperCase();
+    const isAny = upperTitle.startsWith('ANY SUBJECT');
+
+    if (isAny) {
+      const sample = appState.decodedImage || createSampleStillLifeImage();
+      updateSession({
+        subjectType: 'any',
+        decodedImage: sample,
+        imageUri: item.imagePath || null,
+        mode: item.mode as DrawingMode,
+        currentStepIndex: item.stepIndex ?? 0,
+        edgeDetail: item.detailLevel ?? 0.5,
+      });
+      rebuildAnySubjectStepsFromState(sample);
+    } else {
+      const matchedFixture: FixtureName = upperTitle.includes('SLIGHT_TILT')
+        ? 'slight_tilt'
+        : upperTitle.includes('WIDE_FACE')
+        ? 'wide_face'
+        : 'frontal';
+      if (!item.imagePath) {
+        setPortraitFixture(matchedFixture);
+      }
+      updateSession({
+        subjectType: 'face',
+        mode: item.mode as DrawingMode,
+        currentStepIndex: item.stepIndex ?? 0,
+        edgeDetail: item.detailLevel ?? 0.5,
+        imageUri: item.imagePath || null,
+      });
+    }
+
+    if (item.notes) {
+      const colorMatch = item.notes.match(/Overlay Color:\s*(black|cyan|red)/i);
+      const opMatch = item.notes.match(/Opacity:\s*(\d+)%/i);
+      const scaleMatch = item.notes.match(/Scale:\s*([\d.]+)/i);
+      updateSession({
+        ...(colorMatch ? { overlayColor: colorMatch[1].toLowerCase() as OverlayColor } : {}),
+        ...(opMatch ? { overlayOpacity: Math.min(1, Math.max(0.1, Number(opMatch[1]) / 100)) } : {}),
+        ...(scaleMatch ? { overlayScale: Math.min(1.5, Math.max(0.4, Number(scaleMatch[1]))) } : {}),
+      });
+    }
+
     router.push('/mode');
   };
 

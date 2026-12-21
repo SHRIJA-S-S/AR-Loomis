@@ -248,6 +248,9 @@ async function runVerification() {
     await page.goto(`${BASE_URL}/gallery`, { waitUntil: 'networkidle0' });
     await delay(700);
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, '20_gallery_with_drawing.png') });
+    await clickByText('Open Study →');
+    await assertRoute('/mode');
+    await delay(400);
 
     // 10. Settings -> Diagnostics & Delete All My Data
     console.log('[Verification] 10. Settings Screen & Diagnostics');

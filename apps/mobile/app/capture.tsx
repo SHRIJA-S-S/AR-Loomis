@@ -21,6 +21,7 @@ import {
   appState,
   setPortraitFixture,
   rebuildAnySubjectStepsFromState,
+  createSampleStillLifeImage,
   SubjectType,
 } from '../src/services/store';
 import { processPortraitPhoto } from '../src/services/faceMeshDetector';
@@ -205,25 +206,7 @@ export default function CaptureScreen() {
   };
 
   const handleSwitchToAnySubjectFallback = () => {
-    let img = lastDecodedImage || appState.decodedImage;
-    if (!img) {
-      // Create a simple shaded sphere sample buffer if user tested a mock simulation error without a real photo
-      const w = 120;
-      const h = 160;
-      const d = new Uint8ClampedArray(w * h * 4);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const dist = Math.hypot(x - 60, y - 80);
-          const v = dist < 34 ? Math.max(40, Math.round(180 - (x - 60) * 2)) : 235;
-          const idx = (y * w + x) * 4;
-          d[idx] = v;
-          d[idx + 1] = v;
-          d[idx + 2] = v;
-          d[idx + 3] = 255;
-        }
-      }
-      img = { data: d, width: w, height: h };
-    }
+    const img = lastDecodedImage || appState.decodedImage || createSampleStillLifeImage();
     buildAnySubjectFromDecoded(selectedImage, img);
   };
 
@@ -330,32 +313,9 @@ export default function CaptureScreen() {
   };
 
   const handleUseAnySample = () => {
-    const w = 120;
-    const h = 160;
-    const d = new Uint8ClampedArray(w * h * 4);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        // Still-life geometric cylinder + shaded sphere on soft studio backdrop
-        const sphereDist = Math.hypot(x - 66, y - 98);
-        const boxHit = x >= 24 && x <= 56 && y >= 54 && y <= 128;
-        let v = 232 - Math.round((y / h) * 18);
-        if (sphereDist < 28) {
-          const nx = (x - 66) / 28;
-          const ny = (y - 98) / 28;
-          v = Math.max(48, Math.min(242, Math.round(165 - nx * 70 - ny * 45)));
-        } else if (boxHit) {
-          v = x < 40 ? 115 : 155;
-        }
-        const idx = (y * w + x) * 4;
-        d[idx] = v;
-        d[idx + 1] = v;
-        d[idx + 2] = v;
-        d[idx + 3] = 255;
-      }
-    }
     setSelectedImage(null);
     setPermissionBlocked(false);
-    const img: ImageDataLike = { data: d, width: w, height: h };
+    const img = createSampleStillLifeImage();
     setLastDecodedImage(img);
     buildAnySubjectFromDecoded(null, img);
   };
