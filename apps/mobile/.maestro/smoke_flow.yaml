@@ -1,0 +1,37 @@
+appId: com.forma.ar.loomis
+---
+- launchApp
+- assertVisible: "FORMA"
+- tapOn: "Get Started"
+- assertVisible: "Welcome to Forma"
+- tapOn: "Continue as Guest"
+- assertVisible: "Loomis AR Drawing Studio"
+- tapOn: "Capture / Pick Photo"
+- assertVisible: "Select Portrait"
+- runFlow:
+    when:
+      visible: "On-Device Privacy Notice"
+    commands:
+      - tapOn: "Got It, Keep Everything On-Device"
+- tapOn: "Frontal (Default)"
+- assertVisible: "Face detected"
+- tapOn: "Next: Select Mode"
+- assertVisible: "Drawing Guide"
+- tapOn: "Step 2"
+- tapOn: "Step 3"
+- tapOn: "Edge Outline"
+- tapOn: "Proceed to A4 Calibration"
+- assertVisible: "A4 Paper Calibrated"
+- tapOn: "Lock Calibration"
+- assertVisible: "Hide HUD"
+- tapOn: "Save Drawing"
+- assertVisible: "Drawing Saved"
+- tapOn: "Exit"
+- tapOn: "Saved Gallery"
+- assertVisible: "FRONTAL Study"
+- tapOn: "Back"
+- tapOn: "Privacy & Data"
+- assertVisible: "Zero Network Privacy"
+- tapOn: "Delete All My Data"
+- assertVisible: "permanently deleted"
+
