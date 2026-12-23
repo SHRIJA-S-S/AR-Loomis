@@ -13,6 +13,11 @@ if (!existingWatchFolders.includes(monorepoRoot)) {
 }
 
 // Allow Metro to resolve packages in both mobile and monorepo root node_modules
+config.resolver.unstable_enableSymlinks = true;
+config.resolver.extraNodeModules = {
+  ...(config.resolver.extraNodeModules || {}),
+  '@forma/loomis-core': path.resolve(monorepoRoot, 'packages/loomis-core'),
+};
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
