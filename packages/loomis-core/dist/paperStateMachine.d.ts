@@ -1,5 +1,6 @@
 import { PaperCornerTuple, PaperDetectionResult, HomographyMatrix } from './types';
 import { PaperOrientation } from './homography';
+import { CornerSmoothingMode } from './cornerFilter';
 export type ARTrackingState = 'SCANNING' | 'CANDIDATE' | 'TRACKING' | 'LOCKED' | 'LOST';
 export interface StateTransitionEntry {
     ts: string;
@@ -20,6 +21,7 @@ export interface ARStateMachineOutput {
     isDrifting: boolean;
     driftDisplacement: number;
     isUpdated: boolean;
+    lostDurationMs: number;
     statusNote: string;
 }
 export interface ARStateMachineOptions {
@@ -27,10 +29,14 @@ export interface ARStateMachineOptions {
     consistentFramesRequired?: number;
     /** Consecutive lost/low-confidence frames before TRACKING -> LOST (default 3) */
     maxLostFrames?: number;
+    /** Continuous loss duration (ms) before entering LOST state (default 0 for frame-count mode, 2000ms for live AR) */
+    lossTimeoutMs?: number;
     /** Minimum paper detector confidence (default 0.72) */
     minConfidence?: number;
     /** EMA smoothing factor in TRACKING mode (0 < alpha <= 1, default 0.35) */
     smoothingAlpha?: number;
+    /** Smoothing algorithm ('kalman' | 'ema', default 'kalman') */
+    smoothingMode?: CornerSmoothingMode;
     /** Max normalized diagonal jump allowed per frame before outlier rejection (default 0.14) */
     outlierJumpRatio?: number;
     /** Drift ratio relative to paper diagonal allowed in LOCKED mode before drift alert triggers (default 0.07) */
@@ -49,10 +55,14 @@ export declare class ARTrackingStateMachine {
     private candidateCorners;
     private consistentCount;
     private lostCount;
+    private lossStartedAtMs;
+    private lastFrameTsMs;
     private transitions;
     private lastReprojError;
+    private readonly cornerFilter;
     private readonly consistentRequired;
     private readonly maxLostFrames;
+    private readonly lossTimeoutMs;
     private readonly minConfidence;
     private readonly smoothingAlpha;
     private readonly outlierJumpRatio;
@@ -81,5 +91,5 @@ export declare class ARTrackingStateMachine {
     processFrame(detection: PaperDetectionResult, previewSize?: {
         width: number;
         height: number;
-    }): ARStateMachineOutput;
+    }, timestampMs?: number): ARStateMachineOutput;
 }

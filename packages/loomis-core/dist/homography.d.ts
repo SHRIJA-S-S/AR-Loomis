@@ -26,6 +26,12 @@ export declare function getPaperDimensionsMm(orientation?: PaperOrientation): {
  */
 export declare const A4_REFERENCE_CORNERS: PaperCornerTuple;
 /**
+ * Normalized paper space corners [0, 1] x [0, 1] representing the full A4 sheet
+ * (where physical A4 ratio 1:1.4142 is encoded in the paper-to-art aspect mapping).
+ */
+export declare const PAPER_NORMALIZED_CORNERS: PaperCornerTuple;
+export declare function getPaperNormalizedCorners(): PaperCornerTuple;
+/**
  * Computes 3x3 matrix inverse using adjugate matrix / Cramer's rule.
  */
 export declare function invert3x3(m: number[][]): number[][] | null;
@@ -76,6 +82,21 @@ export interface PaperMmPlacement {
  * (210x297 portrait or 297x210 landscape) with a 10mm margin and mm-space scale & nudge.
  */
 export declare function mapNormalizedArtToPaperMm(pt: Point2D, placement: PaperMmPlacement): Point2D;
+/**
+ * Maps normalized artwork coordinates [0, 1] x [0, 1] directly into normalized
+ * paper coordinates (u, v) in [0, 1] x [0, 1] preserving physical A4 1:1.4142 ratio.
+ * Never stores screen pixels.
+ */
+export declare function mapNormalizedArtToPaperNorm(pt: Point2D, placement: PaperMmPlacement): Point2D;
+/**
+ * Computes a 3x3 homography mapping normalized paper coordinates [0, 1] x [0, 1]
+ * (A4 1:1.4142 sheet) directly to destination screen/preview coordinates.
+ */
+export declare function computePaperNormToScreenHomography(dstCorners: PaperCornerTuple): HomographyMatrix | null;
+/**
+ * Applies a flat 9-element row-major 3x3 homography matrix to a 2D point.
+ */
+export declare function applyFlatHomography(m: number[], p: Point2D): Point2D;
 /**
  * Evaluates drift between calibrated reference corners and newly observed corners.
  * Threshold is defined as a fraction of the physical paper diagonal (default: 0.07 = 7% of paper diagonal).

@@ -338,7 +338,7 @@ export default function CalibrateScreen() {
       homography: H,
       reprojectionErrorMaxPx: reproj ? reproj.maxPx : 0,
       isDrifting: false,
-      isLocked: true,
+      isLocked: false,
     });
 
     router.push('/ar-canvas');

@@ -10,6 +10,7 @@ import {
   getPaperReferenceCornersMm,
   PaperOrientation,
 } from './homography';
+import { CornerKalmanFilter, CornerSmoothingMode } from './cornerFilter';
 
 export type ARTrackingState =
   | 'SCANNING'
@@ -38,6 +39,7 @@ export interface ARStateMachineOutput {
   isDrifting: boolean;
   driftDisplacement: number;
   isUpdated: boolean;
+  lostDurationMs: number;
   statusNote: string;
 }
 
@@ -46,10 +48,14 @@ export interface ARStateMachineOptions {
   consistentFramesRequired?: number;
   /** Consecutive lost/low-confidence frames before TRACKING -> LOST (default 3) */
   maxLostFrames?: number;
+  /** Continuous loss duration (ms) before entering LOST state (default 0 for frame-count mode, 2000ms for live AR) */
+  lossTimeoutMs?: number;
   /** Minimum paper detector confidence (default 0.72) */
   minConfidence?: number;
   /** EMA smoothing factor in TRACKING mode (0 < alpha <= 1, default 0.35) */
   smoothingAlpha?: number;
+  /** Smoothing algorithm ('kalman' | 'ema', default 'kalman') */
+  smoothingMode?: CornerSmoothingMode;
   /** Max normalized diagonal jump allowed per frame before outlier rejection (default 0.14) */
   outlierJumpRatio?: number;
   /** Drift ratio relative to paper diagonal allowed in LOCKED mode before drift alert triggers (default 0.07) */
@@ -69,15 +75,19 @@ export class ARTrackingStateMachine {
   private candidateCorners: PaperCornerTuple | null = null;
   private consistentCount = 0;
   private lostCount = 0;
+  private lossStartedAtMs: number | null = null;
+  private lastFrameTsMs: number | null = null;
   private transitions: StateTransitionEntry[] = [];
   private lastReprojError: {
     perCornerPx: [number, number, number, number];
     meanPx: number;
     maxPx: number;
   } | null = null;
+  private readonly cornerFilter: CornerKalmanFilter;
 
   private readonly consistentRequired: number;
   private readonly maxLostFrames: number;
+  private readonly lossTimeoutMs: number;
   private readonly minConfidence: number;
   private readonly smoothingAlpha: number;
   private readonly outlierJumpRatio: number;
@@ -86,10 +96,16 @@ export class ARTrackingStateMachine {
   constructor(options?: ARStateMachineOptions) {
     this.consistentRequired = options?.consistentFramesRequired ?? 3;
     this.maxLostFrames = options?.maxLostFrames ?? 3;
+    this.lossTimeoutMs = options?.lossTimeoutMs ?? 0;
     this.minConfidence = options?.minConfidence ?? 0.72;
     this.smoothingAlpha = options?.smoothingAlpha ?? 0.35;
     this.outlierJumpRatio = options?.outlierJumpRatio ?? 0.14;
     this.lockedDriftRatio = options?.lockedDriftRatio ?? 0.07;
+    this.cornerFilter = new CornerKalmanFilter({
+      mode: options?.smoothingMode ?? 'kalman',
+      emaAlpha: this.smoothingAlpha,
+      outlierJumpRatio: this.outlierJumpRatio,
+    });
   }
 
   private transitionTo(next: ARTrackingState, reason: string): void {
@@ -124,7 +140,10 @@ export class ARTrackingStateMachine {
     this.candidateCorners = null;
     this.consistentCount = 0;
     this.lostCount = 0;
+    this.lossStartedAtMs = null;
+    this.lastFrameTsMs = null;
     this.lastReprojError = null;
+    this.cornerFilter.reset();
     this.transitionTo('SCANNING', 'reset');
   }
 
@@ -135,7 +154,7 @@ export class ARTrackingStateMachine {
   setCalibration(
     corners: PaperCornerTuple,
     orientation: PaperOrientation = 'portrait',
-    startLocked = true,
+    startLocked = false,
     previewSize: { width: number; height: number } = { width: 412, height: 892 }
   ): ARStateMachineOutput {
     this.orientation = orientation;
@@ -144,9 +163,11 @@ export class ARTrackingStateMachine {
     const H = computeHomography(srcMm, cloned);
     this.goodCorners = cloned;
     this.goodHomography = H;
+    this.cornerFilter.reset(cloned);
     this.candidateCorners = null;
     this.consistentCount = this.consistentRequired;
     this.lostCount = 0;
+    this.lossStartedAtMs = null;
     if (H) {
       const dstPx = cloned.map((c) => ({
         x: c.x * previewSize.width,
@@ -170,6 +191,7 @@ export class ARTrackingStateMachine {
       isDrifting: false,
       driftDisplacement: 0,
       isUpdated: true,
+      lostDurationMs: 0,
       statusNote: startLocked ? 'Calibration locked (tripod mode)' : 'Following paper',
     };
   }
@@ -198,8 +220,15 @@ export class ARTrackingStateMachine {
    */
   processFrame(
     detection: PaperDetectionResult,
-    previewSize: { width: number; height: number } = { width: 412, height: 892 }
+    previewSize: { width: number; height: number } = { width: 412, height: 892 },
+    timestampMs: number = Date.now()
   ): ARStateMachineOutput {
+    const dtSec =
+      this.lastFrameTsMs !== null
+        ? Math.max(0.005, Math.min(0.2, (timestampMs - this.lastFrameTsMs) / 1000))
+        : 1 / 30;
+    this.lastFrameTsMs = timestampMs;
+
     const valid =
       detection.detected &&
       Boolean(detection.corners) &&
@@ -225,6 +254,7 @@ export class ARTrackingStateMachine {
           isDrifting: drift.isDrifting,
           driftDisplacement: drift.maxDisplacement,
           isUpdated: false,
+          lostDurationMs: 0,
           statusNote: drift.isDrifting
             ? 'Paper shifted — tap Recalibrate or Follow paper'
             : 'H frozen (tripod mode)',
@@ -240,6 +270,7 @@ export class ARTrackingStateMachine {
         isDrifting: false,
         driftDisplacement: 0,
         isUpdated: false,
+        lostDurationMs: 0,
         statusNote: 'H frozen (tripod mode)',
       };
     }
@@ -249,9 +280,17 @@ export class ARTrackingStateMachine {
       this.lostCount++;
       this.consistentCount = 0;
       this.candidateCorners = null;
+      if (this.lossStartedAtMs === null) {
+        this.lossStartedAtMs = timestampMs;
+      }
+      const lostDurationMs = Math.max(0, timestampMs - this.lossStartedAtMs);
 
-      if (this.state === 'TRACKING' && this.lostCount >= this.maxLostFrames) {
-        this.transitionTo('LOST', `lost_${this.lostCount}_frames`);
+      const frameLimitMet = this.lostCount >= this.maxLostFrames;
+      const timeLimitMet =
+        this.lossTimeoutMs <= 0 || lostDurationMs > this.lossTimeoutMs;
+
+      if (this.state === 'TRACKING' && frameLimitMet && timeLimitMet) {
+        this.transitionTo('LOST', `lost_${this.lostCount}_frames_${lostDurationMs}ms`);
       } else if (this.state === 'CANDIDATE') {
         this.transitionTo('SCANNING', 'candidate_dropped');
       }
@@ -265,18 +304,20 @@ export class ARTrackingStateMachine {
         isDrifting: false,
         driftDisplacement: 0,
         isUpdated: false,
+        lostDurationMs,
         statusNote:
           this.state === 'LOST'
             ? 'Paper lost — holding last good homography'
-            : 'Low confidence — holding last good H',
+            : 'Holding last good H',
       };
     }
 
     // CONFIDENT DETECTION RECEIVED
     const newCorners = detection.corners;
     this.lostCount = 0;
+    this.lossStartedAtMs = null;
 
-    // SCANNING -> CANDIDATE
+    // SCANNING / LOST -> CANDIDATE (or immediate TRACKING recovery if we already had calibration)
     if (this.state === 'SCANNING' || this.state === 'LOST') {
       this.candidateCorners = newCorners;
       this.consistentCount = 1;
@@ -290,6 +331,7 @@ export class ARTrackingStateMachine {
         isDrifting: false,
         driftDisplacement: 0,
         isUpdated: false,
+        lostDurationMs: 0,
         statusNote: `Candidate 1/${this.consistentRequired}`,
       };
     }
@@ -322,6 +364,7 @@ export class ARTrackingStateMachine {
         if (H) {
           this.goodCorners = newCorners.map((c) => ({ ...c })) as PaperCornerTuple;
           this.goodHomography = H;
+          this.cornerFilter.reset(this.goodCorners);
           const dstPx = newCorners.map((c) => ({
             x: c.x * previewSize.width,
             y: c.y * previewSize.height,
@@ -338,6 +381,7 @@ export class ARTrackingStateMachine {
             isDrifting: false,
             driftDisplacement: 0,
             isUpdated: true,
+            lostDurationMs: 0,
             statusNote: 'Tracking paper',
           };
         }
@@ -352,18 +396,24 @@ export class ARTrackingStateMachine {
         isDrifting: false,
         driftDisplacement: 0,
         isUpdated: false,
+        lostDurationMs: 0,
         statusNote: `Candidate ${this.consistentCount}/${this.consistentRequired}`,
       };
     }
 
-    // TRACKING MODE: outlier rejection + EMA smoothing
+    // TRACKING MODE: Kalman/EMA corner smoothing + outlier rejection
     if (this.goodCorners) {
-      const jump = computeCornerDrift(
+      const preDrift = computeCornerDrift(
         this.goodCorners,
         newCorners,
         this.outlierJumpRatio
       );
-      if (jump.isDrifting) {
+      const filtered = this.cornerFilter.update(
+        newCorners,
+        dtSec,
+        detection.confidence
+      );
+      if (filtered.rejectedOutlier) {
         // Outlier rejection: hold last good corners & homography cleanly
         return {
           state: 'TRACKING',
@@ -372,19 +422,14 @@ export class ARTrackingStateMachine {
           orientation: this.orientation,
           reprojectionErrorPx: this.lastReprojError,
           isDrifting: false,
-          driftDisplacement: jump.maxDisplacement,
+          driftDisplacement: preDrift.maxDisplacement,
           isUpdated: false,
+          lostDurationMs: 0,
           statusNote: 'Outlier rejected — holding smooth H',
         };
       }
 
-      // Smooth EMA update (allow orientation update only if aspect legitimately flips & stable)
-      const alpha = this.smoothingAlpha;
-      const smoothed = this.goodCorners.map((prevPt, idx) => ({
-        x: prevPt.x * (1 - alpha) + newCorners[idx].x * alpha,
-        y: prevPt.y * (1 - alpha) + newCorners[idx].y * alpha,
-      })) as PaperCornerTuple;
-
+      const smoothed = filtered.corners;
       this.orientation = detOrient;
       const srcMm = getPaperReferenceCornersMm(this.orientation);
       const H = computeHomography(srcMm, smoothed);
@@ -406,8 +451,9 @@ export class ARTrackingStateMachine {
         orientation: this.orientation,
         reprojectionErrorPx: this.lastReprojError,
         isDrifting: false,
-        driftDisplacement: jump.maxDisplacement,
+        driftDisplacement: preDrift.maxDisplacement,
         isUpdated: true,
+        lostDurationMs: 0,
         statusNote: 'Tracking paper',
       };
     }
@@ -421,6 +467,7 @@ export class ARTrackingStateMachine {
       isDrifting: false,
       driftDisplacement: 0,
       isUpdated: false,
+      lostDurationMs: 0,
       statusNote: 'Tracking paper',
     };
   }

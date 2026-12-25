@@ -1,14 +1,18 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.A4_REFERENCE_CORNERS = exports.A4_ASPECT_RATIO = exports.PAPER_MARGIN_MM = exports.PAPER_HEIGHT_MM = exports.PAPER_WIDTH_MM = void 0;
+exports.PAPER_NORMALIZED_CORNERS = exports.A4_REFERENCE_CORNERS = exports.A4_ASPECT_RATIO = exports.PAPER_MARGIN_MM = exports.PAPER_HEIGHT_MM = exports.PAPER_WIDTH_MM = void 0;
 exports.getPaperReferenceCornersMm = getPaperReferenceCornersMm;
 exports.getPaperDimensionsMm = getPaperDimensionsMm;
+exports.getPaperNormalizedCorners = getPaperNormalizedCorners;
 exports.invert3x3 = invert3x3;
 exports.transformPointWithMatrix = transformPointWithMatrix;
 exports.hartleyNormalizePoints = hartleyNormalizePoints;
 exports.computeHomography = computeHomography;
 exports.computeReprojectionErrorPx = computeReprojectionErrorPx;
 exports.mapNormalizedArtToPaperMm = mapNormalizedArtToPaperMm;
+exports.mapNormalizedArtToPaperNorm = mapNormalizedArtToPaperNorm;
+exports.computePaperNormToScreenHomography = computePaperNormToScreenHomography;
+exports.applyFlatHomography = applyFlatHomography;
 exports.computeCornerDrift = computeCornerDrift;
 const geometry_1 = require("./geometry");
 /**
@@ -51,6 +55,24 @@ exports.A4_REFERENCE_CORNERS = [
     { x: 1, y: exports.A4_ASPECT_RATIO },
     { x: 0, y: exports.A4_ASPECT_RATIO },
 ];
+/**
+ * Normalized paper space corners [0, 1] x [0, 1] representing the full A4 sheet
+ * (where physical A4 ratio 1:1.4142 is encoded in the paper-to-art aspect mapping).
+ */
+exports.PAPER_NORMALIZED_CORNERS = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
+];
+function getPaperNormalizedCorners() {
+    return [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+    ];
+}
 /**
  * Solves an 8x8 linear system Ax = b using Gaussian elimination with partial pivoting.
  */
@@ -269,6 +291,39 @@ function mapNormalizedArtToPaperMm(pt, placement) {
     return {
         x: centerX + (px - 0.5) * scaledW,
         y: centerY + (pt.y - 0.5) * scaledH,
+    };
+}
+/**
+ * Maps normalized artwork coordinates [0, 1] x [0, 1] directly into normalized
+ * paper coordinates (u, v) in [0, 1] x [0, 1] preserving physical A4 1:1.4142 ratio.
+ * Never stores screen pixels.
+ */
+function mapNormalizedArtToPaperNorm(pt, placement) {
+    const { widthMm, heightMm } = getPaperDimensionsMm(placement.orientation);
+    const mmPt = mapNormalizedArtToPaperMm(pt, placement);
+    return {
+        x: mmPt.x / widthMm,
+        y: mmPt.y / heightMm,
+    };
+}
+/**
+ * Computes a 3x3 homography mapping normalized paper coordinates [0, 1] x [0, 1]
+ * (A4 1:1.4142 sheet) directly to destination screen/preview coordinates.
+ */
+function computePaperNormToScreenHomography(dstCorners) {
+    return computeHomography(exports.PAPER_NORMALIZED_CORNERS, dstCorners);
+}
+/**
+ * Applies a flat 9-element row-major 3x3 homography matrix to a 2D point.
+ */
+function applyFlatHomography(m, p) {
+    const w = m[6] * p.x + m[7] * p.y + m[8];
+    if (Math.abs(w) < 1e-9) {
+        return { x: 0, y: 0 };
+    }
+    return {
+        x: (m[0] * p.x + m[1] * p.y + m[2]) / w,
+        y: (m[3] * p.x + m[4] * p.y + m[5]) / w,
     };
 }
 /**

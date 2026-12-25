@@ -6,11 +6,13 @@ import {
   formatPaperDebugHistoryText,
   getLastPaperDebugFrames,
 } from '../services/paperFrameAnalyzer';
+import { WorkletPaperResult } from '../worklets/paperWorkletDetector';
 import { copyPlainText } from '../utils/copyText';
 
 interface PaperDebugOverlayProps {
   visible: boolean;
   telemetry: FullPaperAnalysisTelemetry | null;
+  workletResult?: WorkletPaperResult | null;
   viewWidth: number;
   viewHeight: number;
   trackerState?: string;
@@ -24,6 +26,7 @@ interface PaperDebugOverlayProps {
 export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
   visible,
   telemetry,
+  workletResult,
   viewWidth,
   viewHeight,
   trackerState,
@@ -56,11 +59,24 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
   const fmtPts = (pts: { x: number; y: number }[]) =>
     pts.map((p) => `(${Math.round(p.x)},${Math.round(p.y)})`).join(' ');
 
-  const corners = telemetry?.previewCorners;
+  const workletCorners =
+    workletResult && workletResult.corners.length === 8
+      ? [
+          { x: workletResult.corners[0], y: workletResult.corners[1] },
+          { x: workletResult.corners[2], y: workletResult.corners[3] },
+          { x: workletResult.corners[4], y: workletResult.corners[5] },
+          { x: workletResult.corners[6], y: workletResult.corners[7] },
+        ]
+      : undefined;
+
+  const corners = workletCorners || telemetry?.previewCorners;
   const polyPoints = corners
     ? corners.map((c) => `${(c.x * viewWidth).toFixed(1)},${(c.y * viewHeight).toFixed(1)}`).join(' ')
     : '';
   const cornerNames = ['TL', 'TR', 'BR', 'BL'];
+
+  const isDetected = workletResult ? workletResult.detected : Boolean(telemetry?.detected);
+  const activeConf = workletResult ? workletResult.confidence : telemetry?.confidence ?? 0;
 
   return (
     <View style={[styles.root, { width: viewWidth, height: viewHeight }]} pointerEvents="box-none">
@@ -100,10 +116,30 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
       {/* Telemetry Readout Panel */}
       <View style={styles.panel} pointerEvents="box-none">
         <Text style={styles.header}>
-          PAPER DEBUG • {telemetry?.detected ? 'QUAD FOUND' : 'NO QUAD'} {trackerState ? `(${trackerState})` : ''}
+          TRACKER DEBUG • {isDetected ? 'QUAD LOCKED' : 'NO QUAD'} {trackerState ? `(${trackerState})` : ''}
         </Text>
 
-        {telemetry ? (
+        {workletResult ? (
+          <>
+            <Text style={styles.line}>
+              Source: {workletResult.source} • OpenCV: {workletResult.opencvActive ? 'JSI ON' : 'Fallback'} • LK Feats: {workletResult.featureCount}
+            </Text>
+            <Text style={styles.line}>
+              Conf: {Math.round(activeConf * 100)}% • Ratio: {workletResult.aspectRatio.toFixed(2)} • Orient: {workletResult.orientationCode === 2 ? 'landscape' : 'portrait'}
+            </Text>
+            <Text style={styles.line}>
+              FPS: {fps !== undefined ? fps.toFixed(1) : '-'} • Frame: {workletResult.detectMs}ms • Lost: {workletResult.lostMs}ms {workletResult.markerIds.length > 0 ? `• ArUco=[${workletResult.markerIds.join(',')}]` : ''}
+            </Text>
+            <Text style={styles.line}>
+              ReprojErr: {reprojErrorPx !== null && reprojErrorPx !== undefined ? `${reprojErrorPx.toFixed(3)}px` : 'n/a'} • Luma: {Math.round(workletResult.meanLuma)}
+            </Text>
+            {workletCorners && (
+              <Text style={styles.stageLine}>
+                Corners(px): {fmtPts(workletCorners.map((c) => ({ x: c.x * viewWidth, y: c.y * viewHeight })))}
+              </Text>
+            )}
+          </>
+        ) : telemetry ? (
           <>
             <Text style={styles.line}>
               Raw: {telemetry.rawSnapshotSize.width}x{telemetry.rawSnapshotSize.height} (rot {telemetry.appliedRotationDeg}° {'->'} {telemetry.effectiveSize.width}x{telemetry.effectiveSize.height}) | Preview: {Math.round(telemetry.previewSize.width)}x{Math.round(telemetry.previewSize.height)}
@@ -127,13 +163,7 @@ export const PaperDebugOverlay: React.FC<PaperDebugOverlayProps> = ({
                   SnapPx: {fmtPts(telemetry.coordinateStages.map((s) => s.snapshotPx))}
                 </Text>
                 <Text style={styles.stageLine}>
-                  UpPx:   {fmtPts(telemetry.coordinateStages.map((s) => s.uprightPx))}
-                </Text>
-                <Text style={styles.stageLine}>
                   PrevPx: {fmtPts(telemetry.coordinateStages.map((s) => s.previewPx))}
-                </Text>
-                <Text style={styles.stageLine}>
-                  ScrDp:  {fmtPts(telemetry.coordinateStages.map((s) => s.screenDp))}
                 </Text>
               </>
             )}

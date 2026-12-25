@@ -18,6 +18,7 @@ import { COLORS } from '../src/theme/colors';
 import { HomographyPaperOverlay } from '../src/components/HomographyPaperOverlay';
 import { DriftAlertBanner } from '../src/components/DriftAlertBanner';
 import { PaperDebugOverlay } from '../src/components/PaperDebugOverlay';
+import { ArucoMarkerGuideModal } from '../src/components/ArucoMarkerGuideModal';
 import { StateHudBar } from '../src/components/ui/StateHudBar';
 import {
   VisionCameraPaperTracker,
@@ -75,8 +76,10 @@ export default function ARCanvasScreen() {
   const [color, setColor] = useState<OverlayColor>(appState.overlayColor);
   const [isFlipped, setIsFlipped] = useState(appState.isFlipped);
   const [showGrid, setShowGrid] = useState(appState.showGrid);
-  // Hold calibrated homography fixed after calibration by default (can switch to confident tracking)
-  const [isLocked, setIsLocked] = useState(true);
+  // Follow paper continuously by default (Kalman + OpenCV + LK optical flow + gyro); Lock is optional for tripods
+  const [isLocked, setIsLocked] = useState(appState.isLocked);
+  const [markerMode, setMarkerMode] = useState(appState.markerMode);
+  const [showMarkerGuide, setShowMarkerGuide] = useState(false);
   const [currentStepIndex, setCurrentStepIndex] = useState(appState.currentStepIndex);
   const [isDrifting, setIsDrifting] = useState(appState.isDrifting);
   const [isSavedFeedback, setIsSavedFeedback] = useState(false);
@@ -93,7 +96,7 @@ export default function ARCanvasScreen() {
   const [showAlignmentPattern, setShowAlignmentPattern] = useState(appState.showAlignmentPattern);
 
   // Phase A/B State Machine, Lag/FPS, Autofocus & Debug Telemetry
-  const [arState, setArState] = useState<ARTrackingState>(appState.isLocked ? 'LOCKED' : 'SCANNING');
+  const [arState, setArState] = useState<ARTrackingState>(appState.isLocked ? 'LOCKED' : 'TRACKING');
   const [isTrackingChecking, setIsTrackingChecking] = useState(false);
   const [reprojErrorPx, setReprojErrorPx] = useState<number | null>(appState.reprojectionErrorMaxPx ?? null);
   const [lagMs, setLagMs] = useState<number>(0);
@@ -102,17 +105,21 @@ export default function ARCanvasScreen() {
   const [afLocked, setAfLocked] = useState(true);
   const [showPaperDebug, setShowPaperDebug] = useState(false);
   const [paperTelemetry, setPaperTelemetry] = useState<FullPaperAnalysisTelemetry | null>(null);
+  const [workletTelemetry, setWorkletTelemetry] = useState<WorkletPaperResult | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const [useWorkletRealtime] = useState<boolean>(() => isVisionCameraRealtimeAvailable());
 
   const sharedCornersSV = useSharedValue<number[]>([]);
+  const sharedHomographySV = useSharedValue<number[]>([]);
   const stateMachineRef = useRef(
     new ARTrackingStateMachine({
-      consistentFramesRequired: 3,
+      consistentFramesRequired: 2,
       maxLostFrames: 3,
+      lossTimeoutMs: 2000,
       minConfidence: 0.72,
+      smoothingMode: 'kalman',
       smoothingAlpha: 0.35,
-      outlierJumpRatio: 0.14,
+      outlierJumpRatio: 0.18,
       lockedDriftRatio: 0.07,
     })
   );
@@ -135,7 +142,7 @@ export default function ARCanvasScreen() {
     const initRes = stateMachineRef.current.setCalibration(
       appState.calibratedCorners,
       appState.paperOrientation,
-      true,
+      appState.isLocked,
       { width: screenWidth, height: screenHeight }
     );
     setArState(initRes.state);
@@ -176,10 +183,11 @@ export default function ARCanvasScreen() {
     setLagMs(currentLagMs);
   };
 
-  // Phase B real-time Worklet callback (15+ fps when running in Dev Client)
+  // Phase B real-time Worklet callback (25-30 fps when running in Dev Client)
   const handleWorkletFrame = useCallback(
     (res: WorkletPaperResult) => {
       recordLoopRate(res.detectMs);
+      setWorkletTelemetry(res);
       const detCorners: PaperCornerTuple | null =
         res.detected && res.corners.length === 8
           ? [
@@ -189,9 +197,6 @@ export default function ARCanvasScreen() {
             { x: res.corners[6], y: res.corners[7] },
           ]
           : null;
-      if (detCorners) {
-        sharedCornersSV.value = res.corners;
-      }
 
       const orient: PaperOrientation =
         res.orientationCode === 2 ? 'landscape' : 'portrait';
@@ -207,12 +212,17 @@ export default function ARCanvasScreen() {
         { width: screenWidth, height: screenHeight }
       );
 
-      setArState(smOut.state);
+      // Respect worklet's continuous 2000ms loss hold timer directly
+      if (!isLocked && res.isLost) {
+        setArState('LOST');
+      } else {
+        setArState(smOut.state);
+      }
       if (smOut.reprojectionErrorPx) {
         setReprojErrorPx(smOut.reprojectionErrorPx.maxPx);
       }
 
-      // Only show drift alert in LOCKED state
+      // Only show drift alert in explicit LOCKED (tripod) state
       if (smOut.state === 'LOCKED') {
         if (smOut.isDrifting) {
           setIsDrifting(true);
@@ -236,7 +246,7 @@ export default function ARCanvasScreen() {
         }
       }
     },
-    [screenWidth, screenHeight, isDrifting, sharedCornersSV]
+    [screenWidth, screenHeight, isDrifting, isLocked]
   );
 
   // Slow mode (Expo Go) snapshot paper tracking cycle -> feeds identical ARTrackingStateMachine
@@ -510,7 +520,12 @@ export default function ARCanvasScreen() {
               isActive={isFocused}
               previewWidth={screenWidth}
               previewHeight={screenHeight}
+              markerMode={markerMode}
+              isLocked={isLocked}
+              seedCorners={appState.calibratedCorners.flatMap((c) => [c.x, c.y])}
+              seedOrientationCode={paperOrientation === 'landscape' ? 2 : 1}
               sharedCorners={sharedCornersSV}
+              sharedHomography={sharedHomographySV}
               onWorkletResult={handleWorkletFrame}
             />
           ) : (
@@ -551,7 +566,7 @@ export default function ARCanvasScreen() {
           </View>
         )}
 
-        {/* Paper-mm Homography Projection Overlay + Alignment Test Pattern */}
+        {/* Paper-mm / Normalized Paper Homography Projection Overlay + Alignment Test Pattern */}
         <HomographyPaperOverlay
           layers={activeLayers}
           homography={appState.homography}
@@ -570,12 +585,14 @@ export default function ARCanvasScreen() {
           nudgeYMm={nudgeYMm}
           artAspect={appState.artAspect}
           sharedCornersSV={useWorkletRealtime ? sharedCornersSV : undefined}
+          sharedHomographySV={useWorkletRealtime ? sharedHomographySV : undefined}
         />
 
-        {/* Toggleable Paper Debug Overlay (Phase A stage corners + alignment report) */}
+        {/* Toggleable Paper Debug Overlay (Phase A stage corners + live OpenCV/LK/ArUco telemetry) */}
         <PaperDebugOverlay
           visible={showPaperDebug}
           telemetry={paperTelemetry}
+          workletResult={workletTelemetry}
           viewWidth={screenWidth}
           viewHeight={screenHeight}
           trackerState={arState}
@@ -595,13 +612,23 @@ export default function ARCanvasScreen() {
           </View>
         )}
 
-        {/* Paper Lost Banner */}
+        {/* Paper Lost Banner (only after >2s continuous loss) */}
         {arState === 'LOST' && (
           <View style={styles.paperLostBanner}>
-            <Text style={styles.paperLostTitle}>⚠️ Paper Lost</Text>
-            <Text style={styles.paperLostSub}>
-              A4 corners occluded or out of view. Overlay holds last good calibrated homography.
-            </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={styles.paperLostTitle}>⚠️ Paper Lost (&gt;2s)</Text>
+                <Text style={styles.paperLostSub}>
+                  Overlay holds last good pose. Point at the A4 sheet or recalibrate if needed.
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.paperLostRecalibBtn}
+                onPress={() => router.push('/calibrate')}
+              >
+                <Text style={styles.paperLostRecalibText}>Recalibrate</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
 
@@ -845,6 +872,24 @@ export default function ARCanvasScreen() {
               >
                 <Text style={styles.toggleBtnText}>{afLocked ? 'AF: Lock' : 'AF: Auto'}</Text>
               </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.toggleBtn, markerMode && styles.toggleBtnActive]}
+                onPress={() => {
+                  const next = !markerMode;
+                  setMarkerMode(next);
+                  updateSession({ markerMode: next });
+                }}
+              >
+                <Text style={styles.toggleBtnText}>{markerMode ? 'ArUco: ON' : 'ArUco: OFF'}</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.toggleBtn, { flex: 0.45 }]}
+                onPress={() => setShowMarkerGuide(true)}
+              >
+                <Text style={styles.toggleBtnText}>🏷️?</Text>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.actionRow}>
@@ -899,6 +944,11 @@ export default function ARCanvasScreen() {
           </View>
         )}
       </View>
+
+      <ArucoMarkerGuideModal
+        visible={showMarkerGuide}
+        onClose={() => setShowMarkerGuide(false)}
+      />
     </View>
   );
 }
@@ -1028,6 +1078,13 @@ const styles = StyleSheet.create({
   },
   paperLostTitle: { color: '#FFF', fontSize: 13, fontWeight: '700' },
   paperLostSub: { color: '#FFEBE8', fontSize: 11, marginTop: 2 },
+  paperLostRecalibBtn: {
+    backgroundColor: '#FFF',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  paperLostRecalibText: { color: '#A8071A', fontSize: 11, fontWeight: '800' },
   floatingHUD: {
     position: 'absolute',
     bottom: 24,

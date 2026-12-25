@@ -27,4 +27,5 @@ __exportStar(require("./mediapipe"), exports);
 __exportStar(require("./imageDecoder"), exports);
 __exportStar(require("./cameraMapping"), exports);
 __exportStar(require("./paperStateMachine"), exports);
+__exportStar(require("./cornerFilter"), exports);
 __exportStar(require("./anySubject"), exports);

@@ -60,6 +60,7 @@ export interface AppSessionState {
   overlayOpacity: number; // 0.0 to 1.0
   overlayColor: OverlayColor;
   overlayScale: number; // 0.4 to 1.5
+  strokeScale: number; // 0.6 to 2.2 line thickness multiplier
   overlayOffsetX: number; // legacy norm offset preserved for backwards compatibility
   overlayOffsetY: number;
   artAspect: number; // artwork width/height aspect ratio
@@ -69,6 +70,7 @@ export interface AppSessionState {
   showGrid: boolean;
   showAlignmentPattern: boolean;
   isLocked: boolean;
+  markerMode: boolean;
 }
 
 const defaultCorners: PaperCornerTuple = [
@@ -117,6 +119,7 @@ function createDefaultState(): AppSessionState {
     overlayOpacity: 0.85,
     overlayColor: 'red',
     overlayScale: 0.9,
+    strokeScale: 1.0,
     overlayOffsetX: 0,
     overlayOffsetY: 0,
     artAspect: 0.75,
@@ -125,7 +128,8 @@ function createDefaultState(): AppSessionState {
     isFlipped: false,
     showGrid: false,
     showAlignmentPattern: false,
-    isLocked: true,
+    isLocked: false,
+    markerMode: false,
   };
 }
 

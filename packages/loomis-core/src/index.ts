@@ -11,4 +11,5 @@ export * from './mediapipe';
 export * from './imageDecoder';
 export * from './cameraMapping';
 export * from './paperStateMachine';
+export * from './cornerFilter';
 export * from './anySubject';

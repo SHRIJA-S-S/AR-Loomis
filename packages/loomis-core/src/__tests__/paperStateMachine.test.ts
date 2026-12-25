@@ -1,4 +1,10 @@
 import { ARTrackingStateMachine } from '../paperStateMachine';
+import { CornerKalmanFilter, gyroRatesToNormalizedDelta } from '../cornerFilter';
+import {
+  computePaperNormToScreenHomography,
+  mapNormalizedArtToPaperNorm,
+  applyFlatHomography,
+} from '../homography';
 import { PaperCornerTuple, PaperDetectionResult } from '../types';
 
 function makeDetection(
@@ -114,5 +120,83 @@ describe('ARTrackingStateMachine (Phase A)', () => {
     expect(res.isDrifting).toBe(false);
     expect(res.corners![0].x).toBeGreaterThan(PORTRAIT_QUAD[0].x);
     expect(res.corners![0].x).toBeLessThan(slightlyMoved[0].x);
+  });
+
+  test('holds last good homography for 2000ms before entering LOST state', () => {
+    const sm = new ARTrackingStateMachine({
+      maxLostFrames: 3,
+      lossTimeoutMs: 2000,
+    });
+    sm.setCalibration(PORTRAIT_QUAD, 'portrait', false);
+
+    const t0 = 10_000;
+    const d1 = sm.processFrame(failedDetection(), undefined, t0);
+    expect(d1.state).toBe('TRACKING');
+    expect(d1.homography).not.toBeNull();
+
+    const d2 = sm.processFrame(failedDetection(), undefined, t0 + 900);
+    expect(d2.state).toBe('TRACKING');
+    expect(d2.lostDurationMs).toBe(900);
+
+    const d3 = sm.processFrame(failedDetection(), undefined, t0 + 1950);
+    expect(d3.state).toBe('TRACKING');
+    expect(d3.lostDurationMs).toBe(1950);
+
+    // > 2000ms triggers LOST while still retaining last good homography
+    const d4 = sm.processFrame(failedDetection(), undefined, t0 + 2100);
+    expect(d4.state).toBe('LOST');
+    expect(d4.homography).not.toBeNull();
+    expect(d4.lostDurationMs).toBe(2100);
+  });
+
+  test('CornerKalmanFilter smooths jitter, applies gyro delta, and recovers on consecutive shifts', () => {
+    const kf = new CornerKalmanFilter({ outlierJumpRatio: 0.12, consecutiveOverrideFrames: 3 });
+    kf.reset(PORTRAIT_QUAD);
+
+    // Gyro prediction shifts corners cleanly
+    const delta = gyroRatesToNormalizedDelta(0.2, -0.3, 0.05, 0.016);
+    const predicted = kf.predict(0.016, delta)!;
+    expect(predicted[0].x).not.toBeCloseTo(PORTRAIT_QUAD[0].x, 5);
+
+    // 3 consecutive frames at a distant new position override outlier lock
+    const relocated = PORTRAIT_QUAD.map((c) => ({ x: c.x + 0.3, y: c.y })) as PaperCornerTuple;
+    expect(kf.update(relocated, 0.033, 0.95).rejectedOutlier).toBe(true);
+    expect(kf.update(relocated, 0.033, 0.95).rejectedOutlier).toBe(true);
+    const r3 = kf.update(relocated, 0.033, 0.95);
+    expect(r3.accepted).toBe(true);
+    expect(r3.corners[0].x).toBeCloseTo(relocated[0].x, 3);
+  });
+
+  test('normalized paper coordinates [0,1] map accurately through paper-to-screen homography', () => {
+    const screenQuad: PaperCornerTuple = [
+      { x: 80, y: 120 },
+      { x: 340, y: 140 },
+      { x: 360, y: 540 },
+      { x: 60, y: 520 },
+    ];
+    const H = computePaperNormToScreenHomography(screenQuad);
+    expect(H).not.toBeNull();
+    const tl = H!.transformPoint({ x: 0, y: 0 });
+    const br = H!.transformPoint({ x: 1, y: 1 });
+    expect(tl.x).toBeCloseTo(80, 1);
+    expect(tl.y).toBeCloseTo(120, 1);
+    expect(br.x).toBeCloseTo(360, 1);
+    expect(br.y).toBeCloseTo(540, 1);
+
+    const paperPt = mapNormalizedArtToPaperNorm(
+      { x: 0.5, y: 0.5 },
+      { orientation: 'portrait', scale: 1.0, nudgeXMm: 0, nudgeYMm: 0, artAspect: 0.75 }
+    );
+    expect(paperPt.x).toBeCloseTo(0.5, 4);
+    expect(paperPt.y).toBeCloseTo(0.5, 4);
+
+    const flatH = [
+      H!.matrix[0][0], H!.matrix[0][1], H!.matrix[0][2],
+      H!.matrix[1][0], H!.matrix[1][1], H!.matrix[1][2],
+      H!.matrix[2][0], H!.matrix[2][1], H!.matrix[2][2],
+    ];
+    const centerScreen = applyFlatHomography(flatH, paperPt);
+    expect(centerScreen.x).toBeGreaterThan(150);
+    expect(centerScreen.y).toBeGreaterThan(250);
   });
 });
