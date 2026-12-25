@@ -54,6 +54,26 @@ export const A4_REFERENCE_CORNERS: PaperCornerTuple = [
 ];
 
 /**
+ * Normalized paper space corners [0, 1] x [0, 1] representing the full A4 sheet
+ * (where physical A4 ratio 1:1.4142 is encoded in the paper-to-art aspect mapping).
+ */
+export const PAPER_NORMALIZED_CORNERS: PaperCornerTuple = [
+  { x: 0, y: 0 },
+  { x: 1, y: 0 },
+  { x: 1, y: 1 },
+  { x: 0, y: 1 },
+];
+
+export function getPaperNormalizedCorners(): PaperCornerTuple {
+  return [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
+  ];
+}
+
+/**
  * Solves an 8x8 linear system Ax = b using Gaussian elimination with partial pivoting.
  */
 function solve8x8(A: number[][], b: number[]): number[] | null {
@@ -348,6 +368,47 @@ export function mapNormalizedArtToPaperMm(
   return {
     x: centerX + (px - 0.5) * scaledW,
     y: centerY + (pt.y - 0.5) * scaledH,
+  };
+}
+
+/**
+ * Maps normalized artwork coordinates [0, 1] x [0, 1] directly into normalized
+ * paper coordinates (u, v) in [0, 1] x [0, 1] preserving physical A4 1:1.4142 ratio.
+ * Never stores screen pixels.
+ */
+export function mapNormalizedArtToPaperNorm(
+  pt: Point2D,
+  placement: PaperMmPlacement
+): Point2D {
+  const { widthMm, heightMm } = getPaperDimensionsMm(placement.orientation);
+  const mmPt = mapNormalizedArtToPaperMm(pt, placement);
+  return {
+    x: mmPt.x / widthMm,
+    y: mmPt.y / heightMm,
+  };
+}
+
+/**
+ * Computes a 3x3 homography mapping normalized paper coordinates [0, 1] x [0, 1]
+ * (A4 1:1.4142 sheet) directly to destination screen/preview coordinates.
+ */
+export function computePaperNormToScreenHomography(
+  dstCorners: PaperCornerTuple
+): HomographyMatrix | null {
+  return computeHomography(PAPER_NORMALIZED_CORNERS, dstCorners);
+}
+
+/**
+ * Applies a flat 9-element row-major 3x3 homography matrix to a 2D point.
+ */
+export function applyFlatHomography(m: number[], p: Point2D): Point2D {
+  const w = m[6] * p.x + m[7] * p.y + m[8];
+  if (Math.abs(w) < 1e-9) {
+    return { x: 0, y: 0 };
+  }
+  return {
+    x: (m[0] * p.x + m[1] * p.y + m[2]) / w,
+    y: (m[3] * p.x + m[4] * p.y + m[5]) / w,
   };
 }
 
