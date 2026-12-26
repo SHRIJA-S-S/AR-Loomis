@@ -204,7 +204,7 @@ export function formatDiagnosticsReport(
 ): string {
   const mark = (v: boolean) => (v ? '[x]' : '[ ]');
   const lines: string[] = [
-    'FORMA DIAGNOSTICS REPORT (no photos / no PII)',
+    'AR LOOMIS ART DIAGNOSTICS REPORT (no photos / no PII)',
     `Time: ${report ? report.timestampIso : 'not run'} | Platform: ${report ? report.platform : Platform.OS} | Ver: ${report ? report.appVersion : '1.0.0'}`,
   ];
 

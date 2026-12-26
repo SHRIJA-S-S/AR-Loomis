@@ -44,7 +44,10 @@ import { copyPlainText } from '../src/utils/copyText';
 import {
   buildLandmarkOutlineLayers,
   extractEdgeLayers,
+  getActiveSteps,
+  getPreviousFadedLayers,
   StepLayer,
+  Step,
   ARTrackingState,
   ARTrackingStateMachine,
   PaperCornerTuple,
@@ -73,6 +76,7 @@ export default function ARCanvasScreen() {
   const cameraRef = useRef<CameraView>(null);
 
   const [opacity, setOpacity] = useState(appState.overlayOpacity);
+  const [strokeScale, setStrokeScale] = useState(appState.strokeScale);
   const [color, setColor] = useState<OverlayColor>(appState.overlayColor);
   const [isFlipped, setIsFlipped] = useState(appState.isFlipped);
   const [showGrid, setShowGrid] = useState(appState.showGrid);
@@ -153,6 +157,7 @@ export default function ARCanvasScreen() {
     const unsub = subscribe(() => {
       if (!isMounted) return;
       setOpacity(appState.overlayOpacity);
+      setStrokeScale(appState.strokeScale);
       setColor(appState.overlayColor);
       setIsFlipped(appState.isFlipped);
       setShowGrid(appState.showGrid);
@@ -378,17 +383,26 @@ export default function ARCanvasScreen() {
     setTimeout(() => setCopyToast(null), 2500);
   };
 
-  // Determine active layers to render (supports both Face Loomis and Non-Face Any Subject!)
+  // Determine active & previous-faded layers to render (supports dynamic 18-step pipeline & Any Subject)
+  const dynamicSteps: Step[] =
+    appState.subjectType === 'any' && appState.anySubjectSteps.length > 0
+      ? appState.anySubjectSteps
+      : getActiveSteps(appState.drawingSteps);
+  const activeStepCount = Math.max(1, dynamicSteps.length);
+  const safeStepIdx = Math.max(0, Math.min(activeStepCount - 1, currentStepIndex));
+  const currentDynamicStep = dynamicSteps[safeStepIdx];
+
   let activeLayers: StepLayer[] = [];
+  let fadedLayers: StepLayer[] = [];
   const activeColorHex =
     color === 'cyan' ? '#00E5FF' : color === 'black' ? '#222222' : '#D96B43';
 
   if (appState.subjectType === 'any' && appState.anySubjectSteps.length > 0) {
-    const safeIdx = Math.max(0, Math.min(appState.anySubjectSteps.length - 1, currentStepIndex));
-    activeLayers = appState.anySubjectSteps[safeIdx].layers;
+    activeLayers = currentDynamicStep ? currentDynamicStep.layers : [];
+    fadedLayers = getPreviousFadedLayers(dynamicSteps, safeStepIdx);
   } else if (appState.mode === 'loomis') {
-    const step = appState.loomisSteps[currentStepIndex] || appState.loomisSteps[0];
-    activeLayers = step.layers;
+    activeLayers = currentDynamicStep ? currentDynamicStep.layers : [];
+    fadedLayers = getPreviousFadedLayers(dynamicSteps, safeStepIdx);
   } else if (appState.mode === 'edge') {
     if (appState.decodedImage) {
       activeLayers = extractEdgeLayers(appState.decodedImage, {
@@ -399,14 +413,15 @@ export default function ARCanvasScreen() {
       activeLayers = buildLandmarkOutlineLayers(appState.landmarks, edgeDetail);
     }
   } else {
-    const step = appState.loomisSteps[currentStepIndex] || appState.loomisSteps[0];
+    const stepLayers = currentDynamicStep ? currentDynamicStep.layers : [];
     const edge = appState.decodedImage
       ? extractEdgeLayers(appState.decodedImage, {
         detail: edgeDetail,
         strokeColor: activeColorHex,
       })
       : buildLandmarkOutlineLayers(appState.landmarks, edgeDetail);
-    activeLayers = [...step.layers, ...edge];
+    activeLayers = [...stepLayers, ...edge];
+    fadedLayers = getPreviousFadedLayers(dynamicSteps, safeStepIdx);
   }
 
   const handleToggleLock = () => {
@@ -569,12 +584,14 @@ export default function ARCanvasScreen() {
         {/* Paper-mm / Normalized Paper Homography Projection Overlay + Alignment Test Pattern */}
         <HomographyPaperOverlay
           layers={activeLayers}
+          fadedLayers={fadedLayers}
           homography={appState.homography}
           paperCorners={isLocked ? appState.calibratedCorners : appState.liveCorners}
           paperOrientation={paperOrientation}
           viewWidth={screenWidth}
           viewHeight={screenHeight}
           opacity={opacity}
+          strokeScale={strokeScale}
           overlayColor={color}
           isFlipped={isFlipped}
           showGrid={showGrid}
@@ -697,35 +714,57 @@ export default function ARCanvasScreen() {
         {/* Minimal Floating Controls HUD */}
         {showControlsMenu && (
           <View style={styles.floatingHUD}>
-            {(appState.mode === 'loomis' || appState.subjectType === 'any') && (
-              <View style={styles.hudRow}>
-                <Text style={styles.hudLabel}>
-                  {appState.subjectType === 'any' ? 'Subject Step:' : 'Loomis Step:'}
-                </Text>
-                <View style={styles.stepBtnRow}>
-                  {(appState.subjectType === 'any' ? [0, 1, 2, 3] : [0, 1, 2, 3, 4]).map((stepIdx) => (
-                    <TouchableOpacity
-                      key={stepIdx}
-                      style={[
-                        styles.hudStepBtn,
-                        currentStepIndex === stepIdx && styles.hudStepBtnActive,
-                      ]}
-                      onPress={() => {
-                        setCurrentStepIndex(stepIdx);
-                        updateSession({ currentStepIndex: stepIdx });
-                      }}
-                    >
-                      <Text
+            {(appState.mode === 'loomis' || appState.mode === 'combined' || appState.subjectType === 'any') && (
+              <View style={styles.dynamicStepBox}>
+                <View style={styles.dynamicStepTopRow}>
+                  <TouchableOpacity
+                    style={[styles.stepNavBtn, safeStepIdx === 0 && styles.stepNavBtnDisabled]}
+                    disabled={safeStepIdx === 0}
+                    onPress={() => {
+                      const prev = Math.max(0, safeStepIdx - 1);
+                      setCurrentStepIndex(prev);
+                      updateSession({ currentStepIndex: prev });
+                    }}
+                  >
+                    <Text style={styles.stepNavBtnText}>◀ Back</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.dynamicStepTitleCol}>
+                    <Text style={styles.dynamicStepTitle} numberOfLines={1}>
+                      {currentDynamicStep?.title || `Step ${safeStepIdx + 1}`}
+                    </Text>
+                    <View style={styles.arProgressTrack}>
+                      <View
                         style={[
-                          styles.hudStepText,
-                          currentStepIndex === stepIdx && styles.hudStepTextActive,
+                          styles.arProgressFill,
+                          { width: `${((safeStepIdx + 1) / activeStepCount) * 100}%` },
                         ]}
-                      >
-                        {stepIdx + 1}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                      />
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.stepNavBtn,
+                      styles.stepNavBtnNext,
+                      safeStepIdx >= activeStepCount - 1 && styles.stepNavBtnDisabled,
+                    ]}
+                    disabled={safeStepIdx >= activeStepCount - 1}
+                    onPress={() => {
+                      const next = Math.min(activeStepCount - 1, safeStepIdx + 1);
+                      setCurrentStepIndex(next);
+                      updateSession({ currentStepIndex: next });
+                    }}
+                  >
+                    <Text style={styles.stepNavBtnText}>Next ▶</Text>
+                  </TouchableOpacity>
                 </View>
+
+                {currentDynamicStep?.hint || currentDynamicStep?.instruction ? (
+                  <Text style={styles.dynamicStepHint} numberOfLines={2}>
+                    {safeStepIdx + 1}/{activeStepCount} • {currentDynamicStep.hint || currentDynamicStep.instruction}
+                  </Text>
+                ) : null}
               </View>
             )}
 
@@ -786,6 +825,39 @@ export default function ARCanvasScreen() {
                 <TouchableOpacity style={styles.posResetBtn} onPress={handleResetPosition}>
                   <Text style={styles.posResetText}>0mm</Text>
                 </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.hudRow}>
+              <Text style={styles.hudLabel}>Line Width:</Text>
+              <View style={styles.pillGroup}>
+                {[
+                  { label: 'Thin', val: 0.7 },
+                  { label: 'Med', val: 1.0 },
+                  { label: 'Bold', val: 1.45 },
+                  { label: 'Thick', val: 1.9 },
+                ].map((th) => (
+                  <TouchableOpacity
+                    key={th.label}
+                    style={[
+                      styles.controlChip,
+                      Math.abs(strokeScale - th.val) < 0.15 && styles.controlChipActive,
+                    ]}
+                    onPress={() => {
+                      setStrokeScale(th.val);
+                      updateSession({ strokeScale: th.val });
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.controlChipText,
+                        Math.abs(strokeScale - th.val) < 0.15 && styles.controlChipTextActive,
+                      ]}
+                    >
+                      {th.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
               </View>
             </View>
 
@@ -1100,6 +1172,28 @@ const styles = StyleSheet.create({
   },
   hudRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   hudLabel: { color: '#AAA', fontSize: 12, fontWeight: '600' },
+  dynamicStepBox: { gap: 4 },
+  dynamicStepTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dynamicStepTitleCol: { flex: 1, gap: 4 },
+  dynamicStepTitle: { color: '#FFF', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  arProgressTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    overflow: 'hidden',
+  },
+  arProgressFill: { height: '100%', backgroundColor: '#D96B43', borderRadius: 2 },
+  dynamicStepHint: { color: '#CBD5E1', fontSize: 10.5, textAlign: 'center', lineHeight: 14 },
+  stepNavBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  stepNavBtnNext: { backgroundColor: '#D96B43' },
+  stepNavBtnDisabled: { opacity: 0.35 },
+  stepNavBtnText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   stepBtnRow: { flexDirection: 'row', gap: 6 },
   hudStepBtn: {
     width: 32,

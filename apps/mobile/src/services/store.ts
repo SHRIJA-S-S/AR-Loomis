@@ -11,6 +11,7 @@ import {
   computeHomography,
   getPaperReferenceCornersMm,
   buildLoomisSteps,
+  buildDefaultFullPipelineSteps,
   buildAnySubjectSteps,
   FIXTURES,
   FIXTURE_SIZES,
@@ -28,6 +29,7 @@ export interface AppSessionState {
   fixtureName: FixtureName | 'custom';
   landmarks: FacialLandmarks;
   loomisSteps: Step[];
+  drawingSteps: Step[];
   anySubjectSteps: Step[];
   edgeLayers: StepLayer[];
   decodedImage?: ImageDataLike;
@@ -83,6 +85,12 @@ const defaultCorners: PaperCornerTuple = [
 function createDefaultState(): AppSessionState {
   const initialLandmarks = FIXTURES.frontal;
   const initialSteps = buildLoomisSteps(initialLandmarks, FIXTURE_SIZES.frontal);
+  const initialFullSteps = buildDefaultFullPipelineSteps(initialLandmarks, FIXTURE_SIZES.frontal, {
+    hasBody: false,
+    hasArms: false,
+    hasBackground: false,
+    hasHair: true,
+  });
   const cornersCopy = defaultCorners.map((c) => ({ ...c })) as PaperCornerTuple;
 
   return {
@@ -91,6 +99,7 @@ function createDefaultState(): AppSessionState {
     fixtureName: 'frontal',
     landmarks: initialLandmarks,
     loomisSteps: initialSteps,
+    drawingSteps: initialFullSteps,
     anySubjectSteps: [],
     edgeLayers: [],
     decodedImage: undefined,
@@ -161,6 +170,12 @@ export function setPortraitFixture(fixture: FixtureName): void {
   const landmarks = FIXTURES[fixture];
   const size = FIXTURE_SIZES[fixture] || { width: 1, height: 1 };
   const steps = buildLoomisSteps(landmarks, size);
+  const fullSteps = buildDefaultFullPipelineSteps(landmarks, size, {
+    hasBody: false,
+    hasArms: false,
+    hasBackground: false,
+    hasHair: true,
+  });
   updateSession({
     subjectType: 'face',
     imageUri: null,
@@ -168,6 +183,7 @@ export function setPortraitFixture(fixture: FixtureName): void {
     fixtureName: fixture,
     landmarks,
     loomisSteps: steps,
+    drawingSteps: fullSteps,
     anySubjectSteps: [],
     anySubjectEraseStrokes: [],
     edgeLayers: [],
@@ -176,6 +192,21 @@ export function setPortraitFixture(fixture: FixtureName): void {
     lastDetectionMs: 0,
     currentStepIndex: 0,
   });
+}
+
+export function toggleDrawingStepEnabled(stepId: number): void {
+  const next = appState.drawingSteps.map((s) =>
+    s.id === stepId ? { ...s, enabled: s.enabled === false } : s
+  );
+  updateSession({ drawingSteps: next });
+}
+
+export function setAllDrawingStepsEnabled(enabled: boolean | 'auto'): void {
+  const next = appState.drawingSteps.map((s) => ({
+    ...s,
+    enabled: enabled === 'auto' ? s.applicable !== false : enabled,
+  }));
+  updateSession({ drawingSteps: next, currentStepIndex: 0 });
 }
 
 export function createSampleStillLifeImage(): ImageDataLike {

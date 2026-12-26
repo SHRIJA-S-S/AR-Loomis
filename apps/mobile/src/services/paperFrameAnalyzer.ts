@@ -109,7 +109,7 @@ export function getLastPaperDebugFrames(): PaperDebugHistoryEntry[] {
 
 export function formatPaperDebugHistoryText(): string {
   if (debugHistory.length === 0) {
-    return 'Forma Paper Debug (last 20 frames): 0 frames recorded yet.';
+    return 'AR Loomis Paper Debug (last 20 frames): 0 frames recorded yet.';
   }
   const fmtQuad = (q: PaperCornerTuple | null): string => {
     if (!q) return 'none';
@@ -118,7 +118,7 @@ export function formatPaperDebugHistoryText(): string {
       .join(' ');
   };
   const lines = [
-    `Forma Paper Debug (last ${debugHistory.length} frames, no PII/photos):`,
+    `AR Loomis Paper Debug (last ${debugHistory.length} frames, no PII/photos):`,
   ];
   for (const f of debugHistory) {
     lines.push(
@@ -438,7 +438,7 @@ export function formatAlignmentReportText(params: {
   const { state, transitions, fps, lagMs, reprojMaxPx, realtimeMode, orientation, telemetry } = params;
   const fmtPt = (p: { x: number; y: number }) => `(${Math.round(p.x)},${Math.round(p.y)})`;
   const lines: string[] = [
-    'FORMA ALIGNMENT REPORT (no photos / no PII)',
+    'AR LOOMIS ART ALIGNMENT REPORT (no photos / no PII)',
     `State: ${state} | Orient: ${orientation} | Mode: ${realtimeMode ? 'Worklet RT' : 'Slow mode (Expo Go)'}`,
     `FPS: ${fps.toFixed(1)} | Lag: ${lagMs}ms | ReprojErrorMax: ${reprojMaxPx !== null ? `${reprojMaxPx.toFixed(3)}px` : 'n/a'}`,
   ];

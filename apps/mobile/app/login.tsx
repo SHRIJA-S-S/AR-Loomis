@@ -16,7 +16,7 @@ export default function LoginScreen() {
         <View style={styles.badge}>
           <Text style={styles.badgeText}>OFFLINE FIRST</Text>
         </View>
-        <Text style={styles.title}>Welcome to Forma</Text>
+        <Text style={styles.title}>Welcome to AR LOOMIS ART</Text>
         <Text style={styles.subtitle}>
           The classical Andrew Loomis head construction method brought to life with live on-device AR guidance.
         </Text>

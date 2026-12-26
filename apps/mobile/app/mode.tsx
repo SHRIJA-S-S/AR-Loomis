@@ -19,12 +19,15 @@ import {
   DrawingMode,
   SubjectType,
   rebuildAnySubjectStepsFromState,
+  toggleDrawingStepEnabled,
+  setAllDrawingStepsEnabled,
   subscribe,
 } from '../src/services/store';
 import {
   buildLandmarkOutlineLayers,
   extractEdgeLayers,
   buildAnySubjectSteps,
+  getActiveSteps,
   StepLayer,
   Step,
   EraseBrushStroke,
@@ -42,6 +45,8 @@ export default function ModeScreen() {
   const [eraseStrokes, setEraseStrokes] = useState<EraseBrushStroke[]>(appState.anySubjectEraseStrokes);
   const [brushEraseActive, setBrushEraseActive] = useState(false);
   const [anySubjectSteps, setAnySubjectSteps] = useState<Step[]>(appState.anySubjectSteps);
+  const [drawingSteps, setDrawingSteps] = useState<Step[]>(appState.drawingSteps);
+  const [strokeScale, setStrokeScale] = useState<number>(appState.strokeScale);
   const [edgeLayers, setEdgeLayers] = useState<StepLayer[]>([]);
   const [detectorUsed, setDetectorUsed] = useState(appState.detectorUsed);
   const [decodedImage, setDecodedImage] = useState(appState.decodedImage);
@@ -57,6 +62,8 @@ export default function ModeScreen() {
       setGridDivisions(appState.anySubjectGridSize);
       setEraseStrokes(appState.anySubjectEraseStrokes);
       setAnySubjectSteps(appState.anySubjectSteps);
+      setDrawingSteps(appState.drawingSteps);
+      setStrokeScale(appState.strokeScale);
       setDetectorUsed(appState.detectorUsed);
       setDecodedImage(appState.decodedImage);
     });
@@ -379,7 +386,7 @@ export default function ModeScreen() {
               mode === 'loomis' && styles.segmentTextActive,
             ]}
           >
-            Loomis Steps (1-5)
+            Guided Steps ({getActiveSteps(drawingSteps).length})
           </Text>
         </TouchableOpacity>
 
@@ -423,12 +430,19 @@ export default function ModeScreen() {
 
       {mode === 'loomis' && (
         <LoomisStepViewer
-          steps={appState.loomisSteps}
+          steps={drawingSteps}
           currentStepIndex={currentStepIndex}
           onStepChange={handleStepChange}
+          onToggleStep={(stepId) => toggleDrawingStepEnabled(stepId)}
+          onResetAutoSteps={() => setAllDrawingStepsEnabled('auto')}
           photoUri={appState.imageUri}
           imageAspectRatio={imageAspect}
           overlayColor={appState.overlayColor}
+          strokeScale={strokeScale}
+          onStrokeScaleChange={(val) => {
+            setStrokeScale(val);
+            updateSession({ strokeScale: val });
+          }}
           onProceedToAR={() => router.push('/calibrate')}
         />
       )}
@@ -504,16 +518,21 @@ export default function ModeScreen() {
               opacity={0.9}
             />
 
-            {/* If Combined, also render current Loomis step */}
-            {mode === 'combined' && (
-              <SvgStepOverlay
-                step={appState.loomisSteps[currentStepIndex]}
-                width={canvasWidth}
-                height={canvasHeight}
-                overlayColor="black"
-                opacity={0.7}
-              />
-            )}
+            {/* If Combined, also render current active guided step */}
+            {mode === 'combined' && (() => {
+              const active = getActiveSteps(drawingSteps);
+              const cur = active[Math.max(0, Math.min(active.length - 1, currentStepIndex))];
+              return (
+                <SvgStepOverlay
+                  step={cur}
+                  width={canvasWidth}
+                  height={canvasHeight}
+                  overlayColor="black"
+                  strokeScale={strokeScale}
+                  opacity={0.7}
+                />
+              );
+            })()}
           </View>
 
           {/* Proceed to AR */}

@@ -7,9 +7,11 @@ import { OverlayColor } from '../services/store';
 interface SvgStepOverlayProps {
   step?: Step;
   layers?: StepLayer[];
+  fadedLayers?: StepLayer[];
   width: number;
   height: number;
   opacity?: number;
+  strokeScale?: number;
   overlayColor?: OverlayColor;
   isFlipped?: boolean;
 }
@@ -23,23 +25,29 @@ const COLOR_MAP: Record<OverlayColor, string> = {
 export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
   step,
   layers: explicitLayers,
+  fadedLayers = [],
   width,
   height,
   opacity = 1.0,
+  strokeScale = 1.0,
   overlayColor = 'red',
   isFlipped = false,
 }) => {
   const activeColor = COLOR_MAP[overlayColor];
   const activeLayers = explicitLayers || step?.layers || [];
 
-  const renderLayer = (layer: StepLayer) => {
+  const renderLayer = (layer: StepLayer, isPrevFaded = false) => {
     // If the layer uses primary accent stroke, tint to current AR color
     const stroke =
       layer.style.stroke === '#D96B43' || layer.style.stroke === '#E05A47'
         ? activeColor
         : layer.style.stroke;
 
-    const strokeWidth = (layer.style.strokeWidth || 0.005) * width;
+    const layerOp = isPrevFaded ? 0.25 : layer.style.opacity ?? 1;
+    const strokeWidth =
+      (layer.style.strokeWidth || 0.005) *
+      width *
+      (isPrevFaded ? Math.max(0.65, strokeScale * 0.7) : strokeScale);
     const strokeDasharray = layer.style.strokeDasharray
       ? layer.style.strokeDasharray
           .split(',')
@@ -72,6 +80,7 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
             stroke={stroke}
             strokeWidth={strokeWidth}
             strokeDasharray={strokeDasharray}
+            strokeOpacity={layerOp}
             fill={fill}
           />
         );
@@ -94,6 +103,7 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
             stroke={stroke}
             strokeWidth={strokeWidth}
             strokeDasharray={strokeDasharray}
+            strokeOpacity={layerOp}
             strokeLinecap="round"
           />
         );
@@ -120,6 +130,7 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
             stroke={stroke}
             strokeWidth={strokeWidth}
             strokeDasharray={strokeDasharray}
+            strokeOpacity={layerOp}
             strokeLinejoin="round"
             strokeLinecap="round"
             fill={fill}
@@ -137,8 +148,9 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
             key={layer.id}
             d={layer.pathData}
             stroke={stroke}
-            strokeWidth={layer.style.strokeWidth || 0.005}
+            strokeWidth={(layer.style.strokeWidth || 0.005) * strokeScale}
             strokeDasharray={layer.style.strokeDasharray}
+            strokeOpacity={layerOp}
             strokeLinecap="round"
             strokeLinejoin="round"
             fill={layer.style.fill || 'none'}
@@ -168,7 +180,8 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
         preserveAspectRatio="none"
         style={StyleSheet.absoluteFill}
       >
-        <G>{activeLayers.filter((l) => l.type === 'path').map(renderLayer)}</G>
+        <G>{fadedLayers.filter((l) => l.type === 'path').map((l) => renderLayer(l, true))}</G>
+        <G>{activeLayers.filter((l) => l.type === 'path').map((l) => renderLayer(l, false))}</G>
       </Svg>
       <Svg
         width={width}
@@ -176,7 +189,8 @@ export const SvgStepOverlay: React.FC<SvgStepOverlayProps> = ({
         viewBox={`0 0 ${width} ${height}`}
         style={StyleSheet.absoluteFill}
       >
-        <G>{activeLayers.filter((l) => l.type !== 'path').map(renderLayer)}</G>
+        <G>{fadedLayers.filter((l) => l.type !== 'path').map((l) => renderLayer(l, true))}</G>
+        <G>{activeLayers.filter((l) => l.type !== 'path').map((l) => renderLayer(l, false))}</G>
       </Svg>
     </View>
   );

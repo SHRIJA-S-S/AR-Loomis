@@ -44,7 +44,7 @@ export default function SettingsScreen() {
           <Text style={styles.cardHeading}>Zero Network Privacy</Text>
         </View>
         <Text style={styles.cardBody}>
-          Forma is engineered as a strictly offline, on-device application. No camera frames, landmarks, sketches, or telemetry are ever transmitted to any remote server or third party.
+          AR LOOMIS ART is engineered as a strictly offline, on-device application. No camera frames, landmarks, sketches, or telemetry are ever transmitted to any remote server or third party.
         </Text>
         <View style={styles.securityPills}>
           <View style={styles.secPill}>
@@ -131,7 +131,7 @@ export default function SettingsScreen() {
       </View>
 
       {/* App Version */}
-      <Text style={styles.versionText}>Forma v1.0.0 (Build 2026.11) • On-Device Engine</Text>
+      <Text style={styles.versionText}>AR LOOMIS ART v1.0.0 • On-Device Engine</Text>
     </ScrollView>
   );
 }

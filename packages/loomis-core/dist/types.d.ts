@@ -81,11 +81,19 @@ export interface StepLayer {
     /** Optional label text */
     label?: string;
 }
+export type StepCategory = 'loomis' | 'features' | 'hair' | 'body' | 'background' | 'finish';
 export interface Step {
     id: number;
     title: string;
     instruction: string;
+    /** Short hint text displayed in the AR HUD */
+    hint?: string;
     tip: string;
+    category?: StepCategory;
+    /** False when the image does not contain this region (e.g. body/background on face-only photo) */
+    applicable?: boolean;
+    /** User-controllable toggle; defaults to applicable ?? true */
+    enabled?: boolean;
     layers: StepLayer[];
 }
 export interface FaceQuality {

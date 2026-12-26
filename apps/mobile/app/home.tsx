@@ -48,8 +48,8 @@ export default function HomeScreen() {
       {/* Top Bar */}
       <View style={styles.topBar}>
         <View>
-          <Text style={styles.brandTitle}>FORMA</Text>
-          <Text style={styles.brandSubtitle}>AR Drawing Studio • Face & Any Subject</Text>
+          <Text style={styles.brandTitle}>AR LOOMIS ART</Text>
+          <Text style={styles.brandSubtitle}>AR Loomis Studio • Portrait & Any Subject</Text>
         </View>
         <TouchableOpacity
           style={styles.iconBtn}

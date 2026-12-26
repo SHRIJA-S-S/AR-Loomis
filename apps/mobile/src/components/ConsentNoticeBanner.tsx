@@ -16,7 +16,7 @@ export const ConsentNoticeBanner: React.FC<ConsentNoticeBannerProps> = ({
       </View>
       <View style={styles.textContainer}>
         <Text style={styles.noticeText}>
-          Forma processes all photos and landmarks 100% locally on your device. No data or images are ever uploaded to a server.
+          AR LOOMIS ART processes all photos and landmarks 100% locally on your device. No data or images are ever uploaded to a server.
         </Text>
       </View>
       <TouchableOpacity style={styles.ackBtn} onPress={onAcknowledge}>

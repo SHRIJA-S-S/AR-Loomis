@@ -1,4 +1,10 @@
-import { buildLoomisSteps } from '../steps';
+import {
+  buildLoomisSteps,
+  buildDefaultFullPipelineSteps,
+  getActiveSteps,
+  getPreviousFadedLayers,
+  DEFAULT_18_STEP_TEMPLATES,
+} from '../steps';
 import { FIXTURES, FixtureName } from '../detectors';
 
 describe('buildLoomisSteps', () => {
@@ -209,6 +215,34 @@ describe('buildLoomisSteps', () => {
     const wideSteps = buildLoomisSteps(wideLandmarks, { width: 1, height: 1 });
     const wideSphere = wideSteps[0].layers.find((l) => l.id === 'step1-cranial-sphere')!;
     expect(wideSphere.r).toBeGreaterThan(0.20);
+  });
+
+  test('buildDefaultFullPipelineSteps creates all 18 steps in canonical order with auto-skip & faded history', () => {
+    expect(DEFAULT_18_STEP_TEMPLATES).toHaveLength(18);
+    const fullSteps = buildDefaultFullPipelineSteps(FIXTURES.frontal, { width: 1, height: 1 }, {
+      hasBody: false,
+      hasArms: false,
+      hasBackground: false,
+      hasHair: true,
+    });
+    expect(fullSteps).toHaveLength(18);
+    expect(fullSteps[0].title).toContain('Loomis sphere and jaw');
+    expect(fullSteps[10].title).toContain('Shoulders and torso');
+    expect(fullSteps[17].title).toContain('Final detailing');
+
+    // Face-only portrait automatically skips body, arms, clothing, background steps
+    expect(fullSteps[10].enabled).toBe(false);
+    expect(fullSteps[11].enabled).toBe(false);
+    expect(fullSteps[13].enabled).toBe(false);
+
+    const active = getActiveSteps(fullSteps);
+    expect(active.length).toBe(13);
+    expect(active[0].id).toBe(1);
+    expect(active[active.length - 1].id).toBe(18);
+
+    const fadedForStep3 = getPreviousFadedLayers(active, 2);
+    expect(fadedForStep3.length).toBeGreaterThan(0);
+    expect(fadedForStep3.every((l) => l.style.opacity === 0.28)).toBe(true);
   });
 });
 

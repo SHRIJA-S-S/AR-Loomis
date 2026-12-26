@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Forma",
-    "slug": "forma-ar-loomis",
+    "name": "AR LOOMIS ART",
+    "slug": "ar-loomis-art",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./apps/mobile/assets/icon.png",
@@ -49,13 +49,13 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Forma to use the camera for live AR Loomis paper tracking."
+          "cameraPermission": "Allow AR LOOMIS ART to use the camera for live AR Loomis paper tracking."
         }
       ],
       [
         "react-native-vision-camera",
         {
-          "cameraPermissionText": "Allow Forma to use the camera for real-time A4 paper tracking.",
+          "cameraPermissionText": "Allow AR LOOMIS ART to use the camera for real-time A4 paper tracking.",
           "enableFrameProcessors": true
         }
       ],
@@ -63,7 +63,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Forma to select portrait reference photos for on-device analysis."
+          "photosPermission": "Allow AR LOOMIS ART to select reference photos for on-device analysis."
         }
       ]
     ],

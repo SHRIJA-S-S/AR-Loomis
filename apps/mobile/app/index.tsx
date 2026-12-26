@@ -76,8 +76,8 @@ export default function SplashScreen() {
           />
         </Svg>
 
-        <Text style={styles.brandTitle}>FORMA</Text>
-        <Text style={styles.brandSubtitle}>Loomis AR Drawing Assistant</Text>
+        <Text style={styles.brandTitle}>AR LOOMIS ART</Text>
+        <Text style={styles.brandSubtitle}>AR Loomis Drawing Assistant</Text>
       </View>
 
       <View style={styles.footer}>
