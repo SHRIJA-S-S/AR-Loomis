@@ -29,3 +29,4 @@ __exportStar(require("./cameraMapping"), exports);
 __exportStar(require("./paperStateMachine"), exports);
 __exportStar(require("./cornerFilter"), exports);
 __exportStar(require("./anySubject"), exports);
+__exportStar(require("./stepGenerator"), exports);

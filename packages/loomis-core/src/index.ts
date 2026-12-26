@@ -13,3 +13,4 @@ export * from './cameraMapping';
 export * from './paperStateMachine';
 export * from './cornerFilter';
 export * from './anySubject';
+export * from './stepGenerator';

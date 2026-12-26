@@ -32,6 +32,7 @@ import {
   FixtureName,
   ImageDataLike,
   buildAnySubjectSteps,
+  generateDrawingStepsFromPhoto,
   decodeJpegBase64,
 } from '@forma/loomis-core';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -176,6 +177,10 @@ export default function CaptureScreen() {
       centerSaliency: appState.anySubjectSaliency,
       gridDivisions: appState.anySubjectGridSize,
     });
+    const generatedFull = generateDrawingStepsFromPhoto({
+      image: decoded,
+      detail: appState.edgeDetail,
+    });
     const artAspect = decoded.width > 0 && decoded.height > 0 ? decoded.width / decoded.height : 0.75;
     setActiveFixture('custom');
     updateSession({
@@ -184,6 +189,7 @@ export default function CaptureScreen() {
       fixtureName: 'custom',
       decodedImage: decoded,
       anySubjectSteps: steps,
+      drawingSteps: generatedFull.steps,
       anySubjectEraseStrokes: [],
       artAspect,
       currentStepIndex: 0,
@@ -275,6 +281,13 @@ export default function CaptureScreen() {
           result.decodedImage && result.decodedImage.height > 0
             ? result.decodedImage.width / result.decodedImage.height
             : 0.75;
+        const generatedSteps =
+          result.drawingSteps ||
+          generateDrawingStepsFromPhoto({
+            image: result.decodedImage,
+            landmarks: result.landmarks,
+            detail: appState.edgeDetail,
+          }).steps;
         setActiveFixture('custom');
         updateSession({
           subjectType: 'face',
@@ -282,6 +295,7 @@ export default function CaptureScreen() {
           fixtureName: 'custom',
           landmarks: result.landmarks,
           loomisSteps: result.steps,
+          drawingSteps: generatedSteps,
           edgeLayers: result.edgeLayers || [],
           decodedImage: result.decodedImage,
           artAspect,
@@ -293,7 +307,7 @@ export default function CaptureScreen() {
 
         const elapsedMs = Date.now() - startTime;
         console.log(
-          `[Forma] Real photo processed into Loomis steps in ${elapsedMs}ms (detector=${used})`
+          `[AR LOOMIS ART] Real photo processed into ${generatedSteps.length} steps in ${elapsedMs}ms (detector=${used})`
         );
       }
     } finally {

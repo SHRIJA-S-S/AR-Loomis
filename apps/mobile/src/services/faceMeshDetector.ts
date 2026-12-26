@@ -5,6 +5,7 @@ import {
   DefaultLandmarkDetector,
   decodeJpegBase64,
   buildLoomisSteps,
+  generateDrawingStepsFromPhoto,
   extractEdgeLayers,
   FacialLandmarks,
   Step,
@@ -19,6 +20,7 @@ export interface FaceAnalysisResult {
   quality: FaceQuality;
   landmarks?: FacialLandmarks;
   steps?: Step[];
+  drawingSteps?: Step[];
   edgeLayers?: StepLayer[];
   decodedImage?: ImageDataLike;
   tiltAngle?: number;
@@ -112,10 +114,16 @@ export async function processPortraitPhoto(
     const detectedFace = detectionResult.faces[0];
     const realLandmarks = detectedFace.landmarks;
 
-    // 5. Build canonical Andrew Loomis construction stages 1-5 from real facial landmarks
+    // 5. Build canonical Andrew Loomis construction stages 1-5 + full 18-step dynamic layers from photo
     const loomisSteps = buildLoomisSteps(realLandmarks, {
       width: decodedImage.width,
       height: decodedImage.height,
+    });
+    const generated = generateDrawingStepsFromPhoto({
+      image: decodedImage,
+      landmarks: realLandmarks,
+      detail: 0.6,
+      strokeColor: '#D96B43',
     });
 
     // 6. Compute real Canny image edge outlines from actual pixel gradients
@@ -126,7 +134,7 @@ export async function processPortraitPhoto(
 
     const elapsedMs = Date.now() - startTime;
     console.log(
-      `[Forma] Real photo processed in ${elapsedMs}ms (detectorType=${detectorUsed}). Face tilt: ${(
+      `[AR LOOMIS ART] Real photo processed in ${elapsedMs}ms (detectorType=${detectorUsed}). Face tilt: ${(
         (detectedFace.tiltAngle * 180) /
         Math.PI
       ).toFixed(1)}°`
@@ -136,6 +144,7 @@ export async function processPortraitPhoto(
       quality: detectionResult.quality,
       landmarks: realLandmarks,
       steps: loomisSteps,
+      drawingSteps: generated.steps,
       edgeLayers,
       decodedImage,
       tiltAngle: detectedFace.tiltAngle,
